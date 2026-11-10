@@ -30,17 +30,39 @@ describe("applyWaybillConfirmation", () => {
       threadId: "manual",
     });
 
-    expect(result.matchedCount).toBe(2);
+    // Two lines, one order: it counts once.
+    expect(result.matchedCount).toBe(1);
     expect(result.createdCount).toBe(0);
     const orders = await prisma.order.findMany({ where: { shopeeOrderId: "SP001" } });
+    expect(orders).toHaveLength(2);
     expect(orders.every((o) => o.sendStatus === "sent")).toBe(true);
     expect(orders.every((o) => o.sentAt?.toISOString() === confirmedAt.toISOString())).toBe(true);
 
     const log = await prisma.zaloConfirmationLog.findFirst({ where: { threadId: "manual" } });
-    expect(log?.matchedCount).toBe(2);
+    expect(log?.matchedCount).toBe(1);
     expect(log?.orderIds).toEqual(["SP001"]);
     expect(log?.confirmedByName).toBe("Nhập thủ công");
     expect(log?.pdfUrl).toBe("upload:waybill.pdf");
+  });
+
+  it("counts orders, not lines: a 3-line order, a 1-line order and a new order make 3 in a file of 3", async () => {
+    for (const [index, categoryName] of ["A", "B", "C"].entries()) {
+      await prisma.order.create({ data: { shopeeOrderId: "MULTI", categoryName, status: "pending", rawRowHash: `m${index}`, sheetRowIndex: index + 1 } });
+    }
+    await prisma.order.create({ data: { shopeeOrderId: "SINGLE", categoryName: "A", status: "pending", rawRowHash: "s", sheetRowIndex: 9 } });
+
+    const result = await applyWaybillConfirmation({
+      orders: [order("MULTI"), order("SINGLE"), order("NEW", "SPXVN1")],
+      confirmedAt: new Date("2026-06-25T10:00:00.000Z"),
+      confirmedByName: null,
+      pdfUrl: "upload:waybill.pdf",
+      threadId: "manual",
+    });
+
+    expect(result).toMatchObject({ matchedCount: 2, createdCount: 1 });
+    const log = await prisma.zaloConfirmationLog.findFirstOrThrow({ where: { threadId: "manual" } });
+    expect(log.matchedCount).toBe(3);
+    expect(log.orderIds).toEqual(["MULTI", "SINGLE", "NEW"]);
   });
 
   it("creates a placeholder row for an order the PDF names that hasn't synced in yet", async () => {

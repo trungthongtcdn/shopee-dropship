@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { shopFetch } from "@/lib/shops/shopFetch";
 import { useRouter } from "next/navigation";
 import { WAYBILL_FORMAT_OPTIONS } from "./waybillFormat";
+import { parseVnDatetimeLocal } from "@/lib/format/vnTime";
 
 export function ManualConfirmForm({ defaultPerPage = null }: { defaultPerPage?: number | null }) {
   const router = useRouter();
@@ -37,7 +38,9 @@ export function ManualConfirmForm({ defaultPerPage = null }: { defaultPerPage?: 
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!sentAt) {
+    // The box holds giờ Việt Nam, whatever timezone this browser is set to.
+    const sentInstant = parseVnDatetimeLocal(sentAt);
+    if (!sentInstant) {
       setStatus("Cần chọn ngày, giờ");
       return;
     }
@@ -53,7 +56,7 @@ export function ManualConfirmForm({ defaultPerPage = null }: { defaultPerPage?: 
     setAlert(null);
 
     const form = new FormData();
-    form.set("sentAt", new Date(sentAt).toISOString());
+    form.set("sentAt", sentInstant.toISOString());
     form.set("perPage", perPage);
     if (file) form.set("pdfFile", file);
     else form.set("pdfUrl", pdfUrl.trim());

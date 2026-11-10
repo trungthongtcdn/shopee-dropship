@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { shopFetch, shopRefusal } from "@/lib/shops/shopFetch";
 import { useRouter } from "next/navigation";
+import { dateInputToIso, vnDateText } from "@/lib/format/vnTime";
 
 const SEND_STATUS_BUTTON_OPTIONS = [
   { value: "", label: "Chưa gửi" },
@@ -11,9 +12,10 @@ const SEND_STATUS_BUTTON_OPTIONS = [
 ] as const;
 const CANCEL_RECEIPT_OPTIONS = ["received_full", "not_received", "received_partial", "not_needed"] as const;
 
+// The date box shows the Vietnamese date of the stored instant (not the UTC one the ISO text starts with).
 function toDateInputValue(iso: string | null) {
   if (!iso) return "";
-  return iso.slice(0, 10);
+  return vnDateText(new Date(iso));
 }
 
 function toPercentInputValue(fraction: number | null) {
@@ -108,10 +110,10 @@ export function RowEditorModal(props: RowEditorProps & { open: boolean; onClose:
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        sentAt: sentAt ? new Date(sentAt).toISOString() : null,
+        sentAt: dateInputToIso(sentAt, props.sentAt),
         sendStatus: sendStatus || null,
-        paidAt: paidAt ? new Date(paidAt).toISOString() : null,
-        cancelReceivedAt: cancelReceivedAt ? new Date(cancelReceivedAt).toISOString() : null,
+        paidAt: dateInputToIso(paidAt, props.paidAt),
+        cancelReceivedAt: dateInputToIso(cancelReceivedAt, props.cancelReceivedAt),
         defectRate,
         cancelReceiptStatus: cancelReceiptStatus || null,
         cancelComplaintNote: cancelComplaintNote || null,

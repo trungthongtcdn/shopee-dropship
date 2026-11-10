@@ -69,6 +69,12 @@ export interface ReportRow {
   paidAmountOverride: number | null;
 }
 
+// The report has one row per order LINE (each SKU of an order is its own row), so the number of
+// rows is not the number of orders: an order with three SKUs is three rows, one order.
+export function countOrders(rows: readonly Pick<ReportRow, "shopeeOrderId">[]): number {
+  return new Set(rows.map((row) => row.shopeeOrderId)).size;
+}
+
 // Confirmed business rule: >2% difference in EITHER direction is a mismatch.
 const PAYMENT_MATCH_TOLERANCE = 0.02;
 

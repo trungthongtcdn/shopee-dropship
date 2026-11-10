@@ -139,13 +139,22 @@ export async function orderMatchWhere(codes: string[]): Promise<Prisma.OrderWher
   };
 }
 
+// How many ORDERS the where clause matches. An order with two SKUs is two rows, but it is one
+// order, and orders are what the warehouse counts.
+export async function countMatchedOrders(where: Prisma.OrderWhereInput): Promise<number> {
+  const orders = await prisma.order.findMany({ where, select: { shopeeOrderId: true }, distinct: ["shopeeOrderId"] });
+  return orders.length;
+}
+
 export async function applyCancelReceiptCodes(
   params: ApplyCancelReceiptCodesParams
 ): Promise<ApplyCancelReceiptCodesResult> {
   const { codes, messageContent, confirmedByName, confirmedAt, threadId, cancelReceiptStatus = "received_full", defectRate } = params;
 
-  const result = await prisma.order.updateMany({
-    where: await orderMatchWhere(codes),
+  const where = await orderMatchWhere(codes);
+  const matchedOrders = await countMatchedOrders(where);
+  await prisma.order.updateMany({
+    where,
     data: {
       cancelReceiptStatus,
       cancelReceivedAt: confirmedAt,
@@ -158,13 +167,13 @@ export async function applyCancelReceiptCodes(
       threadId,
       messageContent,
       codes,
-      matchedCount: result.count,
+      matchedCount: matchedOrders,
       confirmedByName,
       confirmedAt,
     },
   });
 
-  return { matchedCount: result.count };
+  return { matchedCount: matchedOrders };
 }
 
 export interface CancelReceiptPollCycleResult {

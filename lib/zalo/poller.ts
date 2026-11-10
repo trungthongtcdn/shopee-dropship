@@ -131,11 +131,13 @@ export async function applyWaybillConfirmation(
   const { orders, confirmedAt, confirmedByName, pdfUrl, threadId } = params;
   const orderIds = orders.map((order) => order.shopeeOrderId);
 
-  const result = await prisma.order.updateMany({
+  await prisma.order.updateMany({
     where: { shopeeOrderId: { in: orderIds } },
     data: { sendStatus: "sent", sentAt: confirmedAt },
   });
 
+  // Counted in ORDERS, like the file's own order list: an order with two SKUs is two rows
+  // (updateMany's count) but one order.
   const existing = await prisma.order.findMany({
     where: { shopeeOrderId: { in: orderIds }, isActive: true },
     select: { shopeeOrderId: true },
@@ -177,13 +179,13 @@ export async function applyWaybillConfirmation(
       threadId,
       pdfUrl,
       orderIds,
-      matchedCount: result.count + createdCount,
+      matchedCount: existingIds.size + createdCount,
       confirmedByName,
       confirmedAt,
     },
   });
 
-  return { matchedCount: result.count, createdCount, logId: log.id };
+  return { matchedCount: existingIds.size, createdCount, logId: log.id };
 }
 
 // A PDF message older than this is backlog (poller was down, or the watched

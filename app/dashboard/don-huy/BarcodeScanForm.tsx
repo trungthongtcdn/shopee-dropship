@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { shopFetch } from "@/lib/shops/shopFetch";
 import { useRouter } from "next/navigation";
 import type { IScannerControls } from "@zxing/browser";
+import { parseVnDatetimeLocal, vnDatetimeLocalText } from "@/lib/format/vnTime";
 
 const CANCEL_RECEIPT_STATUS_OPTIONS = ["received_full", "received_partial", "not_received", "not_needed"] as const;
 const CANCEL_RECEIPT_STATUS_LABELS: Record<(typeof CANCEL_RECEIPT_STATUS_OPTIONS)[number], string> = {
@@ -13,10 +14,6 @@ const CANCEL_RECEIPT_STATUS_LABELS: Record<(typeof CANCEL_RECEIPT_STATUS_OPTIONS
   not_needed: "Không cần nhận",
 };
 
-function toDatetimeLocalValue(date: Date) {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 // Short two-tone beep on a successful scan — synthesized via Web Audio so
 // no external asset is needed, and it works the same on every device.
@@ -47,7 +44,7 @@ export function BarcodeScanForm() {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
   const [manualInput, setManualInput] = useState("");
-  const [confirmedAt, setConfirmedAt] = useState(() => toDatetimeLocalValue(new Date()));
+  const [confirmedAt, setConfirmedAt] = useState(() => vnDatetimeLocalText(new Date()));
   const [cancelReceiptStatus, setCancelReceiptStatus] =
     useState<(typeof CANCEL_RECEIPT_STATUS_OPTIONS)[number]>("received_full");
   const [defectRatePercent, setDefectRatePercent] = useState("0");
@@ -117,6 +114,12 @@ export function BarcodeScanForm() {
   }
 
   async function submitAll() {
+    // The box holds giờ Việt Nam, whatever timezone this browser is set to.
+    const confirmedInstant = parseVnDatetimeLocal(confirmedAt);
+    if (!confirmedInstant) {
+      setStatus("Cần chọn ngày, giờ");
+      return;
+    }
     setSubmitting(true);
     setStatus("Đang xử lý...");
     try {
@@ -126,7 +129,7 @@ export function BarcodeScanForm() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           codes,
-          confirmedAt: new Date(confirmedAt).toISOString(),
+          confirmedAt: confirmedInstant.toISOString(),
           cancelReceiptStatus,
           defectRate,
         }),

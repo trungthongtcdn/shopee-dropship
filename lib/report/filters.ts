@@ -1,4 +1,5 @@
 import { Prisma, type OrderSendStatus, type CancelReceiptStatus } from "@prisma/client";
+import { vnDayEnd, vnDayStart } from "@/lib/format/vnTime";
 
 export const SEND_STATUS_FILTER_OPTIONS = ["sent", "cancelled", "none"] as const;
 export const CANCEL_RECEIPT_FILTER_OPTIONS = [
@@ -77,12 +78,16 @@ export function parseReportFilters(raw: RawSearchParams): ReportFilters {
   };
 }
 
+// The picked days are Vietnamese days, so the range runs from the first instant of `from` to the
+// last of `to` in Vietnam time (not UTC: an order confirmed at 06:00 on the 31st is still the 31st).
+// A bound that isn't a real yyyy-mm-dd is ignored.
 function dateRange(from: string, to: string): { gte?: Date; lte?: Date } | undefined {
-  if (!from && !to) return undefined;
   const range: { gte?: Date; lte?: Date } = {};
-  if (from) range.gte = new Date(`${from}T00:00:00.000Z`);
-  if (to) range.lte = new Date(`${to}T23:59:59.999Z`);
-  return range;
+  const start = vnDayStart(from);
+  const end = vnDayEnd(to);
+  if (start) range.gte = start;
+  if (end) range.lte = end;
+  return start || end ? range : undefined;
 }
 
 // A multi-select that includes "none" (meaning "field is null") alongside

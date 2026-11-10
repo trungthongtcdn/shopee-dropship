@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { MANUAL_SCAN_THREAD_ID, orderMatchWhere } from "@/lib/zalo/cancelReceiptPoller";
+import { MANUAL_SCAN_THREAD_ID, countMatchedOrders, orderMatchWhere } from "@/lib/zalo/cancelReceiptPoller";
 
 // A "đã nhận đơn huỷ" message (Zalo group or manual scan) is applied to the
 // orders that exist when it arrives. When the order sheet had not synced yet it
@@ -59,7 +59,7 @@ export async function replayCancelReceipts(params: ReplayParams): Promise<Replay
     if (codes.length === 0) continue;
 
     const matches = await orderMatchWhere(codes);
-    const total = await prisma.order.count({ where: matches });
+    const total = await countMatchedOrders(matches);
     if (total === 0) {
       stillUnmatched.push(...codes);
       continue;

@@ -17,7 +17,7 @@ import {
 import { currentShopSlug } from "@/lib/shops/context";
 import { loadReportRows, loadOrderStatusFilterOptions, type StatusFilterOption } from "@/lib/report/loadReportRows";
 import { DELIVERY_RESULT_LABELS, DELIVERY_RESULT_VALUES, type DeliveryResult } from "@/lib/report/deliveryResult";
-import type { ReportRow } from "@/lib/report/buildReport";
+import { countOrders, type ReportRow } from "@/lib/report/buildReport";
 import { formatDateVN } from "@/lib/format/datetime";
 
 export const dynamic = "force-dynamic";
@@ -125,6 +125,8 @@ export default async function ReportPage({
   const [allRows, orderStatusOptions] = await Promise.all([loadReportRows(filters), loadOrderStatusFilterOptions()]);
   const totalPages = totalPagesFor(allRows.length, pageSize);
   const rows = allRows.slice((page - 1) * pageSize, page * pageSize);
+  // The table has a row per order line (SKU), the headline counts orders.
+  const orderCount = countOrders(allRows);
 
   return (
     <main className="page">
@@ -138,7 +140,7 @@ export default async function ReportPage({
       <div className="toolbar" style={{ justifyContent: "space-between" }}>
         <div className="toolbar" style={{ margin: 0 }}>
           <p className="cell-muted" style={{ margin: 0 }}>
-            {allRows.length} đơn
+            {orderCount} đơn{orderCount === allRows.length ? "" : ` · ${allRows.length} dòng hàng`}
           </p>
           <ColumnVisibilityMenu />
         </div>
@@ -149,6 +151,7 @@ export default async function ReportPage({
             pageSize={pageSize}
             totalCount={allRows.length}
             baseQuery={filterQuery}
+            unit="dòng"
           />
           <a className="btn btn-secondary btn-sm" href={exportHref}>
             Xuất Excel
@@ -195,6 +198,7 @@ export default async function ReportPage({
         pageSize={pageSize}
         totalCount={allRows.length}
         baseQuery={filterQuery}
+        unit="dòng"
       />
     </main>
   );

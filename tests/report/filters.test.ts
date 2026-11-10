@@ -96,17 +96,33 @@ describe("buildOrderWhere", () => {
     expect(where.AND).toEqual([{ cancelReceiptStatus: { in: ["received_full", "not_needed"] } }]);
   });
 
-  it("builds a date range for sentAt from sentFrom/sentTo", () => {
+  it("builds a date range for sentAt from sentFrom/sentTo, with the days cut at midnight in Vietnam", () => {
     const where = buildOrderWhere(parseReportFilters({ sentFrom: "2026-06-01", sentTo: "2026-06-30" }));
     expect(where.sentAt).toEqual({
-      gte: new Date("2026-06-01T00:00:00.000Z"),
-      lte: new Date("2026-06-30T23:59:59.999Z"),
+      gte: new Date("2026-05-31T17:00:00.000Z"),
+      lte: new Date("2026-06-30T16:59:59.999Z"),
     });
   });
 
   it("builds an open-ended date range when only one side of the range is given", () => {
     const where = buildOrderWhere(parseReportFilters({ cancelFrom: "2026-06-01" }));
-    expect(where.cancelReceivedAt).toEqual({ gte: new Date("2026-06-01T00:00:00.000Z") });
+    expect(where.cancelReceivedAt).toEqual({ gte: new Date("2026-05-31T17:00:00.000Z") });
+    expect(buildOrderWhere(parseReportFilters({ paidTo: "2026-06-01" })).paidAt).toEqual({ lte: new Date("2026-06-01T16:59:59.999Z") });
+  });
+
+  it("covers one Vietnamese day when from and to are the same date", () => {
+    const where = buildOrderWhere(parseReportFilters({ sentFrom: "2026-10-31", sentTo: "2026-10-31" }));
+    const range = where.sentAt as { gte: Date; lte: Date };
+    // 06:00 on 31/10 in Vietnam is 23:00 on 30/10 UTC, and still belongs to 31/10.
+    const earlyMorning = new Date("2026-10-30T23:00:00.000Z");
+    expect(earlyMorning >= range.gte && earlyMorning <= range.lte).toBe(true);
+    // 00:30 on 1/11 in Vietnam is 17:30 on 31/10 UTC, and no longer does.
+    expect(new Date("2026-10-31T17:30:00.000Z") <= range.lte).toBe(false);
+  });
+
+  it("ignores a date that is not a real yyyy-mm-dd instead of failing the query", () => {
+    const where = buildOrderWhere(parseReportFilters({ sentFrom: "not-a-date", sentTo: "2026-02-30" }));
+    expect(where.sentAt).toBeUndefined();
   });
 
   it("omits paidAt entirely when neither paidFrom nor paidTo is set", () => {

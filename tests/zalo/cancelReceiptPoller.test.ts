@@ -171,7 +171,11 @@ describe("applyCancelReceiptCodes", () => {
       threadId: "group-1",
     });
 
-    expect(result.matchedCount).toBe(2);
+    // Both lines get the receipt, and the order counts once.
+    expect(result.matchedCount).toBe(1);
+    const lines = await prisma.order.findMany({ where: { shopeeOrderId: "SP002" } });
+    expect(lines).toHaveLength(2);
+    expect(lines.every((line) => line.cancelReceiptStatus === "received_full")).toBe(true);
   });
 
   it("matches a returned_refunded order by its Cancellation.returnTrackingCode, not just the order's own trackingCode", async () => {
