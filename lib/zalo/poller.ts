@@ -26,6 +26,14 @@ export interface ConfirmationEvent {
   // here (see the comment above `const confirmedAt = new Date()` further
   // down). Same number|string ambiguity as ZaloMessage.ts.
   confirmedAt: number | string;
+  // Set when the confirmation was a reply naming its file.
+  quoted?: boolean;
+}
+
+// A reply saying "Đã in" to a message no waybill link could be found for.
+export interface UnresolvedConfirmation {
+  msgId: string;
+  confirmedByName: string;
 }
 
 // A message carrying a waybill PDF link, whether or not anyone ever confirms it.
@@ -41,6 +49,7 @@ export interface PlanResult {
   // Every PDF link seen in this batch — the grouped Excel is posted back for
   // each as soon as it arrives, independently of the "Đã in" confirmation.
   pdfMessages: PdfMessage[];
+  unresolved: UnresolvedConfirmation[];
   lastMsgId: string | null;
 }
 
@@ -49,21 +58,33 @@ export interface PlanResult {
 // are assumed oldest-first (matches the bridge's since_msg_id cursor
 // semantics: "messages after this id", i.e. forward in time).
 //
-// There is no reply-chain info from the bridge, so a PDF link message just
-// becomes "the pending link" for the thread; the next confirmation-phrase
-// message resolves it. A second PDF link before a confirmation replaces the
-// pending one — only the most recent unconfirmed link is tracked.
+// A confirmation sent as a REPLY names its file: the link of the message replied to, however
+// long ago it was sent — looked up in this batch and in `history` (older messages the bridge
+// still holds), else read from the quoted text. When neither has a link nothing is confirmed:
+// guessing would mark the wrong orders as sent.
+//
+// A confirmation that is not a reply resolves "the pending link": a PDF link message becomes
+// pending, and a second one before a confirmation replaces it — only the most recent
+// unconfirmed link is tracked.
 //
 // `is_self` messages are NOT skipped: the bridge is logged into the operator's own
 // personal Zalo account (the same one they use to send the waybill link and type "Đã
 // in ..."), so skipping is_self would silently ignore every message from the one
 // person actually running this workflow. The app's own posts come back as is_self too
 // (see botMessage.ts) — those are told apart by their "[Bot]" tag and skipped.
-export function planFromMessages(messages: ZaloMessage[], initialState: PollState): PlanResult {
+export function planFromMessages(messages: ZaloMessage[], initialState: PollState, history: ZaloMessage[] = []): PlanResult {
   let state: PollState = { ...initialState };
   const confirmations: ConfirmationEvent[] = [];
   const pdfMessages: PdfMessage[] = [];
+  const unresolved: UnresolvedConfirmation[] = [];
   let lastMsgId: string | null = null;
+
+  const linkOfMessage = new Map<string, string>();
+  for (const message of [...history, ...messages]) {
+    if (typeof message.content !== "string" || isBotMessage(message.content)) continue;
+    const pdfUrl = findPdfUrl(message.content);
+    if (pdfUrl) linkOfMessage.set(message.msg_id, pdfUrl);
+  }
 
   for (const message of messages) {
     lastMsgId = message.msg_id;
@@ -82,13 +103,32 @@ export function planFromMessages(messages: ZaloMessage[], initialState: PollStat
       continue;
     }
 
-    if (state.pendingPdfUrl && isConfirmationMessage(message.content)) {
+    if (!isConfirmationMessage(message.content)) continue;
+
+    if (message.quote) {
+      const quotedUrl = linkOfMessage.get(message.quote.msg_id) ?? findPdfUrl(message.quote.content ?? "");
+      if (!quotedUrl) {
+        unresolved.push({ msgId: message.msg_id, confirmedByName: message.from_name });
+        continue;
+      }
+      confirmations.push({ pdfUrl: quotedUrl, confirmedByName: message.from_name, confirmedAt: message.ts, quoted: true });
+      if (state.pendingPdfUrl === quotedUrl) state = { pendingPdfUrl: null, pendingPdfMsgId: null };
+    } else if (state.pendingPdfUrl) {
       confirmations.push({ pdfUrl: state.pendingPdfUrl, confirmedByName: message.from_name, confirmedAt: message.ts });
       state = { pendingPdfUrl: null, pendingPdfMsgId: null };
     }
   }
 
-  return { state, confirmations, pdfMessages, lastMsgId };
+  return { state, confirmations, pdfMessages, unresolved, lastMsgId };
+}
+
+// True when a confirmation in this batch replies to a message that isn't part of it, so the
+// older messages are needed to find the file.
+function repliesOutsideBatch(messages: ZaloMessage[]): boolean {
+  const ids = new Set(messages.map((message) => message.msg_id));
+  return messages.some(
+    (message) => !!message.quote && !ids.has(message.quote.msg_id) && typeof message.content === "string" && isConfirmationMessage(message.content)
+  );
 }
 
 export interface PollCycleResult {
@@ -223,10 +263,17 @@ export async function runPollCycle(): Promise<PollCycleResult | null> {
   const messages = await fetchMessages(config.threadId, config.threadType as "user" | "group", config.lastProcessedMsgId);
   if (messages.length === 0) return { processed: 0, confirmed: 0 };
 
-  const { state, confirmations, pdfMessages, lastMsgId } = planFromMessages(messages, {
-    pendingPdfUrl: config.pendingPdfUrl,
-    pendingPdfMsgId: config.pendingPdfMsgId,
-  });
+  // Without a cursor the bridge returns everything it still holds. Best effort: if that fails,
+  // the quoted text is what's left to find the file with.
+  const history = repliesOutsideBatch(messages)
+    ? await fetchMessages(config.threadId, config.threadType as "user" | "group").catch(() => [])
+    : [];
+
+  const { state, confirmations, pdfMessages, unresolved, lastMsgId } = planFromMessages(
+    messages,
+    { pendingPdfUrl: config.pendingPdfUrl, pendingPdfMsgId: config.pendingPdfMsgId },
+    history
+  );
 
   // One download + parse per URL per cycle, shared by the Excel/PDF post and the
   // confirmation of the same PDF. `pdf` keeps the downloaded bytes: the
@@ -287,8 +334,19 @@ export async function runPollCycle(): Promise<PollCycleResult | null> {
     }
   }
 
+  for (const reply of unresolved) {
+    await tellGroup(
+      `unresolved:${pdfKey(config.threadId, reply.msgId)}`,
+      `⚠️ Bot không xác định được file của tin mà ${reply.confirmedByName} trả lời nên chưa ghi nhận "Đã in". Hãy trả lời đúng tin nhắn có link phiếu gửi hàng, hoặc xác nhận tay ở trang Đóng đơn.`
+    );
+  }
+
   let confirmedCount = 0;
   for (const confirmation of confirmations) {
+    // A reply can name a file that was recorded long ago (a second person answering the same
+    // message): recording it again would move the orders' sent time.
+    if (confirmation.quoted && (await prisma.zaloConfirmationLog.findFirst({ where: { pdfUrl: confirmation.pdfUrl }, select: { id: true } }))) continue;
+
     const key = `confirm:${config.threadId}:${confirmation.pdfUrl}`;
     // Written down before the work starts: a crash inside it (the OOM killer) still counts.
     const attempt = guard.beginAttempt(key);

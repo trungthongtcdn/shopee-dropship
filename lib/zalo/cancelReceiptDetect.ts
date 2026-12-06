@@ -25,13 +25,27 @@ const TRACKING_CODE_RE = /\bSPXVN\d{8,15}[A-Z]?\b/gi;
 // ("GYRK89W4 - chân - huỷ - đã nhận") silently matched zero orders.
 const GHN_TRACKING_CODE_RE = /\bGY[A-Z0-9]{6}\b/gi;
 
+// Viettel Post parcels of Shopee: "SHOPEEVTPVN" + digits, sometimes one trailing letter.
+const VTP_TRACKING_CODE_RE = /\bSHOPEEVTPVN\d{8,20}[A-Z]?\b/gi;
+
+// Every run of the message that could be some carrier's tracking code: 8 or more letters and
+// digits (every code held so far is such a run) with at least one digit. The caller asks the
+// database which of them it holds, so a new carrier needs no new pattern here.
+export function trackingCodeCandidates(content: string): string[] {
+  const runs = content.toUpperCase().match(/[A-Z0-9]{8,}/g) ?? [];
+  return [...new Set(runs.filter((run) => /\d/.test(run)))];
+}
+
 // Staff typing a cancel-receipt update in the group may include the order
 // id, the tracking code, or both, anywhere in a free-text message (not a
 // structured format like the waybill PDF) — pull out every code found,
-// deduplicated, uppercased for consistent matching against the DB.
-export function extractOrderCodes(content: string): string[] {
+// deduplicated, uppercased for consistent matching against the DB. The patterns catch codes
+// even before they sync in; `knownCodes` adds any other code the system already holds.
+export function extractOrderCodes(content: string, knownCodes: ReadonlySet<string> = new Set()): string[] {
   const orderIds = content.match(ORDER_ID_RE) ?? [];
-  const trackingCodes = (content.match(TRACKING_CODE_RE) ?? []).map((code) => code.toUpperCase());
-  const ghnCodes = (content.match(GHN_TRACKING_CODE_RE) ?? []).map((code) => code.toUpperCase());
-  return [...new Set([...orderIds, ...trackingCodes, ...ghnCodes])];
+  const byPattern = [TRACKING_CODE_RE, GHN_TRACKING_CODE_RE, VTP_TRACKING_CODE_RE].flatMap((pattern) =>
+    (content.match(pattern) ?? []).map((code) => code.toUpperCase())
+  );
+  const held = trackingCodeCandidates(content).filter((code) => knownCodes.has(code));
+  return [...new Set([...orderIds, ...byPattern, ...held])];
 }

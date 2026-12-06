@@ -69,7 +69,7 @@ export default async function DonHuyPage({
                     <td className="cell-truncate" title={log.messageContent}>
                       {log.messageContent}
                     </td>
-                    <td className="cell-muted">{codes.join(", ")}</td>
+                    <td className="cell-muted cell-wrap-list">{codes.join(", ")}</td>
                     <td className="num">{log.matchedCount}</td>
                   </tr>
                 );

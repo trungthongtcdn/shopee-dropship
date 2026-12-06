@@ -379,6 +379,12 @@ html[data-hide-col~="note"] .col-note {
   cursor: default;
 }
 
+/* A list of codes in one cell (Nhận đơn huỷ: a message can name dozens): it wraps, so the
+   columns after it stay on screen — .table-wrap clips whatever is wider than it. */
+.data-table td.cell-wrap-list {
+  white-space: normal;
+}
+
 /* Đơn hoàn huỷ: the return-code and return/refund-status columns hold long
    free text. They wrap instead of widening the table, and font, cell padding
    and badges are trimmed, so every column still fits a ~1000px window. */

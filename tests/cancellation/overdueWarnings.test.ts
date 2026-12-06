@@ -101,6 +101,33 @@ describe("loadOverdueWarnings", () => {
     expect(warnings[0].alreadyWarned).toBe(true);
   });
 
+  it("does not flag a return the buyer is still sending back, however old the complaint", async () => {
+    await seedOrder("SPOV009");
+    await seedCancellation("SPOV009", "returned_refunded", {
+      complaintAt: hoursAgo(30 * 24),
+      returnRefundStatus: "Người mua đang trả hàng",
+    });
+    await seedOrder("SPOV010");
+    await seedCancellation("SPOV010", "returned_refunded", {
+      complaintAt: hoursAgo(30 * 24),
+      returnRefundStatus: " người mua đang trả hàng ",
+    });
+
+    expect(await loadOverdueWarnings()).toHaveLength(0);
+  });
+
+  it("flags it again, still counted from the complaint, once the status moves on", async () => {
+    await seedOrder("SPOV011");
+    await seedCancellation("SPOV011", "returned_refunded", {
+      complaintAt: hoursAgo(30 * 24 + 1),
+      returnRefundStatus: "Đã hoàn tiền cho Người mua",
+    });
+
+    const warnings = await loadOverdueWarnings();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ shopeeOrderId: "SPOV011", daysOverdue: 30 });
+  });
+
   afterAll(async () => {
     await prisma.cancellation.deleteMany();
     await prisma.order.deleteMany();

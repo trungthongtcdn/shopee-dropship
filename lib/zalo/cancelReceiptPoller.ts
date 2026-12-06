@@ -1,9 +1,9 @@
 import { CancelReceiptStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { fetchMessages, type ZaloMessage } from "@/lib/zalo/bridge";
-import { extractOrderCodes } from "@/lib/zalo/cancelReceiptDetect";
+import { extractOrderCodes, trackingCodeCandidates } from "@/lib/zalo/cancelReceiptDetect";
 import { isBotMessage } from "@/lib/zalo/botMessage";
-import { returnCodeMatchClauses } from "@/lib/cancellation/returnTrackingCodes";
+import { allReturnTrackingCodes, returnCodeMatchClauses } from "@/lib/cancellation/returnTrackingCodes";
 
 // ZaloWatchConfig.purpose for this flow — see lib/zalo/poller.ts for the
 // other one ("waybill_confirm").
@@ -54,7 +54,7 @@ export interface CancelReceiptPlanResult {
 // is the one logged in, so their typing is is_self too. What IS skipped is the app's
 // own posts (tagged, see botMessage.ts): the overdue warning lists order ids, and
 // reading it back would "confirm" exactly the orders it warns are still missing.
-export function planCancelReceiptMessages(messages: ZaloMessage[]): CancelReceiptPlanResult {
+export function planCancelReceiptMessages(messages: ZaloMessage[], knownCodes?: ReadonlySet<string>): CancelReceiptPlanResult {
   const matches: CancelReceiptMatch[] = [];
   let lastMsgId: string | null = null;
 
@@ -71,7 +71,7 @@ export function planCancelReceiptMessages(messages: ZaloMessage[]): CancelReceip
     if (typeof message.content !== "string") continue;
     if (isBotMessage(message.content)) continue;
 
-    const codes = extractOrderCodes(message.content);
+    const codes = extractOrderCodes(message.content, knownCodes);
     if (codes.length === 0) continue;
 
     matches.push({
@@ -139,6 +139,21 @@ export async function orderMatchWhere(codes: string[]): Promise<Prisma.OrderWher
   };
 }
 
+// Which of these words are tracking codes the system holds: an order's own, or any return code
+// of a return.
+export async function findKnownTrackingCodes(candidates: string[]): Promise<Set<string>> {
+  if (candidates.length === 0) return new Set();
+  const [orders, returns] = await Promise.all([
+    prisma.order.findMany({ where: { isActive: true, trackingCode: { in: candidates } }, select: { trackingCode: true } }),
+    prisma.cancellation.findMany({
+      where: { isActive: true, OR: returnCodeMatchClauses(candidates) },
+      select: { returnTrackingCode: true, returnTrackingCodes: true },
+    }),
+  ]);
+  const held = new Set([...orders.map((order) => order.trackingCode), ...returns.flatMap(allReturnTrackingCodes)]);
+  return new Set(candidates.filter((code) => held.has(code)));
+}
+
 // How many ORDERS the where clause matches. An order with two SKUs is two rows, but it is one
 // order, and orders are what the warehouse counts.
 export async function countMatchedOrders(where: Prisma.OrderWhereInput): Promise<number> {
@@ -188,7 +203,8 @@ export async function runCancelReceiptPollCycle(): Promise<CancelReceiptPollCycl
   const messages = await fetchMessages(config.threadId, config.threadType as "user" | "group", config.lastProcessedMsgId);
   if (messages.length === 0) return { processed: 0, matched: 0 };
 
-  const { matches, lastMsgId } = planCancelReceiptMessages(messages);
+  const candidates = messages.flatMap((message) => (typeof message.content === "string" ? trackingCodeCandidates(message.content) : []));
+  const { matches, lastMsgId } = planCancelReceiptMessages(messages, await findKnownTrackingCodes([...new Set(candidates)]));
 
   let matchedTotal = 0;
   for (const match of matches) {

@@ -11,6 +11,9 @@ export interface ZaloMessage {
   // Any code doing arithmetic on this must coerce first (see tsToDate in
   // cancelReceiptPoller.ts).
   ts: number | string;
+  // Set when the message was sent as a reply: the message replied to (its id, and its text as
+  // Zalo quotes it). Absent from a bridge that doesn't forward it.
+  quote?: { msg_id: string; content: string | null } | null;
 }
 
 export interface ZaloGroup {

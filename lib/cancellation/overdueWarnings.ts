@@ -11,6 +11,15 @@ const THRESHOLD_HOURS: Record<"returned_refunded" | "delivery_failed", number> =
   delivery_failed: 1 * 24,
 };
 
+// "Trạng thái Trả hàng/Hoàn tiền" while the parcel is still on its way back: there is nothing
+// to receive yet, so nobody is late. Once the status moves on, the row counts again — from the
+// same complaint date.
+const BUYER_STILL_RETURNING = "người mua đang trả hàng";
+
+function isBuyerStillReturning(returnRefundStatus: string | null): boolean {
+  return (returnRefundStatus ?? "").normalize("NFC").trim().toLowerCase() === BUYER_STILL_RETURNING;
+}
+
 export interface OverdueWarningRow {
   cancellationId: number;
   shopeeOrderId: string;
@@ -35,6 +44,7 @@ export async function loadOverdueWarnings(): Promise<OverdueWarningRow[]> {
       complaintAt: true,
       cancelledAt: true,
       overdueWarnedAt: true,
+      returnRefundStatus: true,
     },
   });
   if (rows.length === 0) return [];
@@ -59,6 +69,7 @@ export async function loadOverdueWarnings(): Promise<OverdueWarningRow[]> {
   for (const row of rows) {
     if (row.type !== "returned_refunded" && row.type !== "delivery_failed") continue;
     if (!unresolvedOrderIds.has(row.shopeeOrderId)) continue;
+    if (isBuyerStillReturning(row.returnRefundStatus)) continue;
 
     const triggerAt = row.type === "returned_refunded" ? row.complaintAt : row.cancelledAt;
     if (!triggerAt) continue;

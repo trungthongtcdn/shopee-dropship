@@ -112,6 +112,65 @@ describe("planFromMessages", () => {
     expect(result.lastMsgId).toBe("3");
   });
 
+  describe("a confirmation sent as a reply to a message", () => {
+    const reply = (msg_id: string, quotedId: string, quotedContent: string | null = null) =>
+      msg({ msg_id, from_name: "Kho", content: "Đã in", quote: { msg_id: quotedId, content: quotedContent } });
+
+    it("confirms the file of the message replied to, not the newest one, which stays pending", () => {
+      const result = planFromMessages(
+        [msg({ msg_id: "1", content: "https://example.com/morning.pdf" }), msg({ msg_id: "2", content: "https://example.com/noon.pdf" }), reply("3", "1")],
+        EMPTY_STATE
+      );
+
+      expect(result.confirmations).toEqual([{ pdfUrl: "https://example.com/morning.pdf", confirmedByName: "Kho", confirmedAt: 1, quoted: true }]);
+      expect(result.state).toEqual({ pendingPdfUrl: "https://example.com/noon.pdf", pendingPdfMsgId: "2" });
+      expect(result.unresolved).toEqual([]);
+    });
+
+    it("finds a file sent before this batch in the history it is given", () => {
+      const history = [msg({ msg_id: "old", content: "AWB: https://example.com/yesterday.pdf" })];
+      const result = planFromMessages([reply("9", "old")], EMPTY_STATE, history);
+
+      expect(result.confirmations.map((c) => c.pdfUrl)).toEqual(["https://example.com/yesterday.pdf"]);
+      // The history is only looked into: its files are not new files.
+      expect(result.pdfMessages).toEqual([]);
+    });
+
+    it("reads the link in the quoted text when the message itself is no longer held", () => {
+      const quoted = "Đơn hàng mới\nAWB (Phiếu gửi hàng): https://example.com/awb.pdf\nPackage list: https://example.com/list.pdf";
+      const result = planFromMessages([reply("9", "gone", quoted)], EMPTY_STATE);
+
+      expect(result.confirmations.map((c) => c.pdfUrl)).toEqual(["https://example.com/awb.pdf"]);
+    });
+
+    it("clears the pending file when that is the one replied to", () => {
+      const initialState: PollState = { pendingPdfUrl: "https://example.com/a.pdf", pendingPdfMsgId: "1" };
+      const result = planFromMessages([reply("2", "1", "https://example.com/a.pdf")], initialState);
+
+      expect(result.confirmations).toHaveLength(1);
+      expect(result.state).toEqual(EMPTY_STATE);
+    });
+
+    it("confirms nothing, rather than guessing, when the message replied to holds no file", () => {
+      const initialState: PollState = { pendingPdfUrl: "https://example.com/a.pdf", pendingPdfMsgId: "1" };
+      const result = planFromMessages([reply("3", "2", "in giúp nhé")], initialState);
+
+      expect(result.confirmations).toEqual([]);
+      expect(result.unresolved).toEqual([{ msgId: "3", confirmedByName: "Kho" }]);
+      expect(result.state).toEqual(initialState);
+    });
+
+    it("ignores a reply that does not say it was printed", () => {
+      const result = planFromMessages(
+        [msg({ msg_id: "1", content: "https://example.com/a.pdf" }), msg({ msg_id: "2", content: "ok", quote: { msg_id: "1", content: null } })],
+        EMPTY_STATE
+      );
+
+      expect(result.confirmations).toEqual([]);
+      expect(result.unresolved).toEqual([]);
+    });
+  });
+
   describe("pdfMessages (grouped Excel goes out when the PDF arrives, not on confirmation)", () => {
     it("reports a pdf link message even when nobody ever confirms it", () => {
       const messages = [
