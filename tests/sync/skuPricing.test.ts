@@ -57,6 +57,35 @@ describe("applySkuPricingPayload", () => {
     expect(await prisma.product.count()).toBe(0);
   });
 
+  it("writes and logs nothing for a SKU whose Kiot code and price are already stored", async () => {
+    await prisma.product.create({
+      data: { sku: "SKU1", productName: "Product 1", importPrice: 58000, rawRowHash: "seed", sheetRowIndex: 2 },
+    });
+    const payload = [pricingRow(2, "hash-1", "SKU1", "TyHoi_D100", 56550)];
+    await applySkuPricingPayload(payload);
+    const stored = await prisma.product.findUniqueOrThrow({ where: { sku: "SKU1" } });
+    expect(await prisma.syncLog.count()).toBe(1);
+
+    const result = await applySkuPricingPayload(payload);
+
+    expect(await prisma.syncLog.count()).toBe(1);
+    expect((await prisma.product.findUniqueOrThrow({ where: { sku: "SKU1" } })).lastSyncedAt).toEqual(stored.lastSyncedAt);
+    expect(result).toMatchObject({ updated: 1, unchanged: 1, skipped: 0, rowErrors: [] });
+  });
+
+  it("logs a SKU whose price changed, with the old and new value", async () => {
+    await prisma.product.create({
+      data: { sku: "SKU1", productName: "Product 1", importPrice: 58000, kiotCode: "TyHoi_D100", collectPrice: 56550, rawRowHash: "seed", sheetRowIndex: 2 },
+    });
+
+    const result = await applySkuPricingPayload([pricingRow(2, "hash-2", "SKU1", "TyHoi_D100", 60000)]);
+
+    expect(result).toMatchObject({ updated: 1, unchanged: 0 });
+    const log = await prisma.syncLog.findFirstOrThrow({ where: { sourceTab: "sku_pricing" } });
+    expect(log.oldValue).toMatchObject({ collectPrice: 56550 });
+    expect(log.newValue).toMatchObject({ collectPrice: 60000 });
+  });
+
   afterAll(async () => {
     await prisma.syncLog.deleteMany();
     await prisma.product.deleteMany();

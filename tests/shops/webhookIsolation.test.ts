@@ -35,6 +35,7 @@ describe("the sync webhook files rows under the shop that owns the secret", () =
   afterAll(async () => {
     await dropTestShop(OTHER);
     await runWithShop("shop_1", () => prisma.order.deleteMany());
+    await runWithShop("shop_1", () => prisma.syncLog.deleteMany());
     if (ORIGINAL_SECRET === undefined) delete process.env.SYNC_WEBHOOK_SECRET;
     else process.env.SYNC_WEBHOOK_SECRET = ORIGINAL_SECRET;
     await sharedPrisma.$disconnect();

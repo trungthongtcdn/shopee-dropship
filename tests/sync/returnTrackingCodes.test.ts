@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma } from "@/lib/db";
 import { applyCancelledPayload, applyReturnedRefundedPayload } from "@/lib/sync/apply";
 import { applyCancelReceiptCodes } from "@/lib/zalo/cancelReceiptPoller";
@@ -26,6 +26,14 @@ function returnRow(rowIndex: number, hash: string, orderId: string, returnCode: 
 }
 
 const ORDER = "261013FXK1BRFS";
+
+// Files share one database and run one after another: what this file leaves behind is what
+// the next one (tests/schema.test.ts expects empty tables) starts with.
+afterAll(async () => {
+  await prisma.syncLog.deleteMany();
+  await prisma.cancellation.deleteMany();
+  await prisma.order.deleteMany();
+});
 
 describe("returned_refunded rows that share an order", () => {
   beforeEach(async () => {

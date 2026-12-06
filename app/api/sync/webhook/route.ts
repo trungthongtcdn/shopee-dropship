@@ -51,6 +51,7 @@ async function applySync(request: NextRequest) {
     const applied = await applySkuPricingPayload(validRows);
     return NextResponse.json({
       updated: applied.updated,
+      unchanged: applied.unchanged,
       skipped: applied.skipped,
       invalidRows: errors,
       dbErrors: applied.rowErrors,
@@ -63,6 +64,7 @@ async function applySync(request: NextRequest) {
     const applied = await applyPaymentPayload(validRows);
     return NextResponse.json({
       upserted: applied.upserted,
+      unchanged: applied.unchanged,
       skipped: applied.skipped,
       invalidRows: errors,
       dbErrors: applied.rowErrors,

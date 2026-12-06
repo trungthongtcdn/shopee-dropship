@@ -421,7 +421,10 @@ export function applyProductsPayload(rows: IncomingRow[]) {
 }
 
 export interface SkuPricingResult {
+  // SKUs now holding the sheet's values, including the `unchanged` ones.
   updated: number;
+  // Of `updated`, those that already held exactly these values (nothing written).
+  unchanged: number;
   skipped: number;
   rowErrors: RowError[];
 }
@@ -435,6 +438,7 @@ export interface SkuPricingResult {
 // import_price) to originate a Product row on its own.
 export async function applySkuPricingPayload(rows: IncomingRow[]): Promise<SkuPricingResult> {
   let updated = 0;
+  let unchanged = 0;
   let skipped = 0;
   const rowErrors: RowError[] = [];
 
@@ -452,33 +456,38 @@ export async function applySkuPricingPayload(rows: IncomingRow[]): Promise<SkuPr
         continue;
       }
 
-      const updatedProduct = await prisma.product.update({
-        where: { sku },
-        data: {
-          kiotCode: getString(row.data, "MÃ KIOT"),
-          collectPrice: getInt(row.data, "GIÁ CẦN THU VỀ"),
-        },
-      });
-      await prisma.syncLog.create({
-        data: {
-          sourceTab: "sku_pricing",
-          sheetRowIndex: row.rowIndex,
-          changeType: "update",
-          oldValue: toJsonSafe(existing),
-          newValue: toJsonSafe(updatedProduct),
-        },
-      });
+      const kiotCode = getString(row.data, "MÃ KIOT");
+      const collectPrice = getInt(row.data, "GIÁ CẦN THU VỀ");
+      // The whole sheet arrives with every sync: a SKU already stored like this is neither
+      // written nor logged.
+      if (existing.kiotCode === kiotCode && existing.collectPrice === collectPrice) {
+        unchanged += 1;
+      } else {
+        const updatedProduct = await prisma.product.update({ where: { sku }, data: { kiotCode, collectPrice } });
+        await prisma.syncLog.create({
+          data: {
+            sourceTab: "sku_pricing",
+            sheetRowIndex: row.rowIndex,
+            changeType: "update",
+            oldValue: toJsonSafe(existing),
+            newValue: toJsonSafe(updatedProduct),
+          },
+        });
+      }
       updated += 1;
     } catch (error) {
       rowErrors.push({ identifier: String(row.rowIndex), error: error instanceof Error ? error.message : String(error) });
     }
   }
 
-  return { updated, skipped, rowErrors };
+  return { updated, unchanged, skipped, rowErrors };
 }
 
 export interface PaymentResult {
+  // Rows whose stored record is now up to date, including the `unchanged` ones.
   upserted: number;
+  // Of `upserted`, the rows that were already stored exactly like this (nothing written).
+  unchanged: number;
   skipped: number;
   rowErrors: RowError[];
 }
@@ -503,6 +512,7 @@ export interface PaymentResult {
 // still editable by hand afterward.
 export async function applyPaymentPayload(rows: IncomingRow[]): Promise<PaymentResult> {
   let upserted = 0;
+  let unchanged = 0;
   let skipped = 0;
   const rowErrors: RowError[] = [];
 
@@ -519,20 +529,26 @@ export async function applyPaymentPayload(rows: IncomingRow[]): Promise<PaymentR
     const key = { shopeeOrderId_sku: { shopeeOrderId, sku } };
     try {
       const before = await prisma.paymentRecord.findUnique({ where: key });
-      const after = await prisma.paymentRecord.upsert({
-        where: key,
-        create: { shopeeOrderId, sku, amount, rawRowHash: row.hash },
-        update: { amount, rawRowHash: row.hash },
-      });
-      await prisma.syncLog.create({
-        data: {
-          sourceTab: "payment",
-          sheetRowIndex: row.rowIndex,
-          changeType: before ? "update" : "insert",
-          oldValue: before ? toJsonSafe(before) : undefined,
-          newValue: toJsonSafe(after),
-        },
-      });
+      // The sheet is synced every few minutes with every payment row each time: a row that is
+      // the same as the stored one is neither written nor logged (it was ~450 000 log rows a day).
+      if (before && before.amount === amount && before.rawRowHash === row.hash) {
+        unchanged += 1;
+      } else {
+        const after = await prisma.paymentRecord.upsert({
+          where: key,
+          create: { shopeeOrderId, sku, amount, rawRowHash: row.hash },
+          update: { amount, rawRowHash: row.hash },
+        });
+        await prisma.syncLog.create({
+          data: {
+            sourceTab: "payment",
+            sheetRowIndex: row.rowIndex,
+            changeType: before ? "update" : "insert",
+            oldValue: before ? toJsonSafe(before) : undefined,
+            newValue: toJsonSafe(after),
+          },
+        });
+      }
       upserted += 1;
 
       if (paidAt !== null) {
@@ -549,7 +565,7 @@ export async function applyPaymentPayload(rows: IncomingRow[]): Promise<PaymentR
     }
   }
 
-  return { upserted, skipped, rowErrors };
+  return { upserted, unchanged, skipped, rowErrors };
 }
 
 export interface PaymentBatchResult {

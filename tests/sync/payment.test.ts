@@ -130,6 +130,53 @@ describe("applyPaymentPayload", () => {
     expect(result.rowErrors).toEqual([]);
   });
 
+  describe("a payload sent again with nothing new (the sheet is synced every few minutes)", () => {
+    const key = { shopeeOrderId_sku: { shopeeOrderId: "SP001", sku: "SKU-A" } };
+
+    it("writes nothing and logs nothing for a row that has not changed", async () => {
+      const payload = [paymentRow(2, "hash-1", "SP001", "SKU-A", 99590), paymentRow(3, "hash-2", "SP002", "SKU-B", 500)];
+      await applyPaymentPayload(payload);
+      const stored = await prisma.paymentRecord.findUniqueOrThrow({ where: key });
+      expect(await prisma.syncLog.count()).toBe(2);
+
+      const result = await applyPaymentPayload(payload);
+
+      expect(await prisma.syncLog.count()).toBe(2);
+      expect((await prisma.paymentRecord.findUniqueOrThrow({ where: key })).lastSyncedAt).toEqual(stored.lastSyncedAt);
+      // Still reported as applied: the stored record is up to date.
+      expect(result).toMatchObject({ upserted: 2, unchanged: 2, skipped: 0, rowErrors: [] });
+    });
+
+    it("logs only the row that changed, with its old and new value", async () => {
+      await applyPaymentPayload([paymentRow(2, "hash-1", "SP001", "SKU-A", 99590), paymentRow(3, "hash-2", "SP002", "SKU-B", 500)]);
+
+      const result = await applyPaymentPayload([paymentRow(2, "hash-1b", "SP001", "SKU-A", 70000), paymentRow(3, "hash-2", "SP002", "SKU-B", 500)]);
+
+      expect(result).toMatchObject({ upserted: 2, unchanged: 1 });
+      const logs = await prisma.syncLog.findMany({ where: { changeType: "update" } });
+      expect(logs).toHaveLength(1);
+      expect(logs[0].oldValue).toMatchObject({ amount: 99590, rawRowHash: "hash-1" });
+      expect(logs[0].newValue).toMatchObject({ amount: 70000, rawRowHash: "hash-1b" });
+      expect((await prisma.paymentRecord.findUniqueOrThrow({ where: key })).amount).toBe(70000);
+    });
+
+    it("still patches paidAt for an order line that arrived after its unchanged payment row", async () => {
+      const payload = [paymentRow(2, "hash-1", "SP001", "SKU-A", 99590, "2026-09-13T00:00:00.000Z")];
+      await applyPaymentPayload(payload);
+      await prisma.product.create({
+        data: { sku: "SKU-A", productName: "P1", categoryName: "D100", importPrice: 1000, rawRowHash: "seed", sheetRowIndex: 2 },
+      });
+      await prisma.order.create({
+        data: { shopeeOrderId: "SP001", categoryName: "D100", status: "pending", rawRowHash: "seed", sheetRowIndex: 2 },
+      });
+
+      await applyPaymentPayload(payload);
+
+      const order = await prisma.order.findFirstOrThrow({ where: { shopeeOrderId: "SP001" } });
+      expect(order.paidAt?.toISOString().slice(0, 10)).toBe("2026-09-13");
+    });
+  });
+
   afterAll(async () => {
     await prisma.syncLog.deleteMany();
     await prisma.paymentRecord.deleteMany();
