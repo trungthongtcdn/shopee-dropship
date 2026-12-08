@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { sendFile } from "@/lib/zalo/bridge";
 import { kiotCatalog } from "@/lib/kiot";
 import { labelMismatchMessage, type WaybillPage } from "./items";
-import { fillSkusFromProducts, type FilledSkus } from "./productSku";
+import { fillKiotCodesFromProducts, type FilledKiotCodes } from "./productKiot";
 import type { PerPage } from "./compose";
 import type { SheetLayout } from "./layout";
 import { NO_KHO_LABEL } from "./khoGiao";
@@ -29,33 +29,33 @@ function captionWith(caption: string, alert: string | null): string {
 // files.ts) — the Excel rows and the PDF pages walk the very same groups — so the two can never
 // disagree about the order.
 
-// What was said about the items whose SKU the product list could not give, at most this many named.
+// What was said about the items whose Mã Kiot the product list could not give, at most this many named.
 const MAX_NAMED = 5;
 const named = (labels: string[]) => (labels.length > MAX_NAMED ? `${labels.slice(0, MAX_NAMED).join(", ")} và ${labels.length - MAX_NAMED} sản phẩm khác` : labels.join(", "));
 
-function skuNotices(filled: FilledSkus): string[] {
+function productNotices(filled: FilledKiotCodes): string[] {
   const notices: string[] = [];
   if (filled.unmatched.length > 0) {
-    notices.push(`${filled.unmatched.length} sản phẩm không có trong danh sách sản phẩm (không tìm được SKU) — để trống Mã Kiot, Kho Kiot, Kho gửi: ${named(filled.unmatched)}.`);
+    notices.push(`${filled.unmatched.length} sản phẩm không có trong danh sách sản phẩm (không tìm được Mã Kiot) — để trống Mã Kiot, Kho Kiot, Kho gửi: ${named(filled.unmatched)}.`);
   }
   if (filled.ambiguous.length > 0) {
-    notices.push(`${filled.ambiguous.length} sản phẩm khớp với nhiều SKU khác nhau trong danh sách sản phẩm — để trống Mã Kiot, Kho Kiot, Kho gửi: ${named(filled.ambiguous)}.`);
+    notices.push(`${filled.ambiguous.length} sản phẩm khớp với nhiều Mã Kiot khác nhau trong danh sách sản phẩm — để trống Mã Kiot, Kho Kiot, Kho gửi: ${named(filled.ambiguous)}.`);
   }
   return notices;
 }
 
 // The orders with the Kiot code, Kiot store and kho gửi the price sheet gives each (see kiot.ts).
-// A label with no SKU of its own first gets the SKU of its product, found by the variation name
-// (see productSku.ts). Never throws: the codes are an improvement to the files, and a sheet that
+// A label with no SKU of its own first gets the Mã Kiot of its product, found by the variation name
+// (see productKiot.ts). Never throws: the codes are an improvement to the files, and a sheet that
 // can't be reached must not stop the PDF being sorted.
 export async function mapKiot(pages: WaybillPage[]): Promise<{ pages: WaybillPage[]; notices: string[]; khoOptions: string[] }> {
   try {
-    const filled = await fillSkusFromProducts(pages).catch((error): FilledSkus => {
+    const filled = await fillKiotCodesFromProducts(pages).catch((error): FilledKiotCodes => {
       console.error("[kiot] could not read the product list:", error);
       return { pages, unmatched: [], ambiguous: [] };
     });
     const mapped = await kiotCatalog().mapPages(filled.pages);
-    return { pages: mapped.pages, notices: [...mapped.notices, ...skuNotices(filled)], khoOptions: mapped.khoOptions ?? [] };
+    return { pages: mapped.pages, notices: [...mapped.notices, ...productNotices(filled)], khoOptions: mapped.khoOptions ?? [] };
   } catch (error) {
     console.error("[kiot] mapping the orders failed:", error);
     return { pages, notices: [], khoOptions: [] };

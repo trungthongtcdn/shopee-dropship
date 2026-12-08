@@ -12,6 +12,9 @@ export interface WaybillItem {
   // order-info table — see orderInfo.ts. Never part of the grouping: the
   // same product always has the same SKU.
   sku?: string;
+  // The Mã Kiot of the item's product, written like a SKU ("A*2+B"), taken from the product list by
+  // the variation name — for labels that carry no SKU (see productKiot.ts). Never part of the grouping.
+  kiotCode?: string;
   // What the warehouse's price sheet says about that SKU (kiotMap.ts): the Kiot product(s)
   // it stands for, one line each. Absent when the sheet knows nothing of the SKU. Never part
   // of the grouping either.

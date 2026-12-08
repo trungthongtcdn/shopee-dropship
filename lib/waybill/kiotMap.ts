@@ -123,6 +123,9 @@ const signature = (record: KiotRecord) => `${record.kiotCode}¦${record.store}`;
 export class KiotMap {
   private readonly exact = new Map<string, KiotRecord[]>();
   private readonly folded = new Map<string, KiotRecord[]>();
+  // The same rows keyed by their Kiot code, for products found by Mã Kiot instead of by SKU.
+  private readonly codeExact = new Map<string, KiotRecord[]>();
+  private readonly codeFolded = new Map<string, KiotRecord[]>();
   private readonly shopKeys = new Set<string>();
   private readonly khos = new Map<string, string>();
 
@@ -140,6 +143,8 @@ export class KiotMap {
       if (record.kiotCode === "") continue;
       add(this.exact, skuKey(record.sku), record);
       add(this.folded, skuFoldKey(record.sku), record);
+      add(this.codeExact, skuKey(record.kiotCode), record);
+      add(this.codeFolded, skuFoldKey(record.kiotCode), record);
     }
   }
 
@@ -185,6 +190,32 @@ export class KiotMap {
       conflict: rows.some((row) => signature(row) !== signature(first)),
     };
   }
+
+  // What the sheet says about a Kiot product, whichever of its SKU rows is read: its store, and the
+  // kho giao of each shop where every row that has one agrees. `conflict` is set when rows disagree
+  // about the store or about a shop's kho (that shop is then left out). null when no row has this
+  // Kiot code.
+  resolveKiotCode(raw: string): KiotEntry | null {
+    const rows = this.codeExact.get(skuKey(raw)) ?? this.codeFolded.get(skuFoldKey(raw));
+    if (!rows || rows.length === 0) return null;
+    const [first] = rows;
+    const stores = rows.map((row) => row.store).filter((store) => store !== "");
+    let conflict = new Set(stores.map(khoKey)).size > 1;
+    const deliveries: Record<string, string> = {};
+    for (const shop of new Set(rows.flatMap((row) => Object.keys(row.deliveries ?? {})))) {
+      const khos = rows.map((row) => row.deliveries?.[shop]).filter((kho): kho is string => !!kho);
+      if (new Set(khos.map(khoKey)).size === 1) deliveries[shop] = khos[0];
+      else conflict = true;
+    }
+    return {
+      sku: first.sku,
+      kiotCode: first.kiotCode,
+      store: stores[0] ?? "",
+      cost: first.cost,
+      ...(Object.keys(deliveries).length > 0 ? { deliveries } : {}),
+      conflict,
+    };
+  }
 }
 
 export interface ComboPart {
@@ -216,6 +247,9 @@ export interface AppliedKiot {
   // for a part of a combined SKU, the SKU itself otherwise.
   missing: string[];
   conflicts: string[];
+  // Kiot codes (of items that carry one instead of a SKU) the sheet has no row for: the code is
+  // still written on the item's line, without a store or a kho gửi.
+  unknownCodes: string[];
   // Senders (as printed on the labels) that match none of the sheet's shop columns while the
   // columns disagree about some SKU of theirs, so those lines have no kho gửi. Empty when the sheet
   // has no shop columns.
@@ -229,6 +263,7 @@ export interface AppliedKiot {
 export function applyKiotMap(pages: WaybillPage[], map: KiotMap): AppliedKiot {
   const missing = new Set<string>();
   const conflicts = new Set<string>();
+  const unknownCodes = new Set<string>();
   const unknownShops = new Set<string>();
 
   // `shop`: the sheet's column for the shop that sends this parcel (null when it has none) and
@@ -252,8 +287,21 @@ export function applyKiotMap(pages: WaybillPage[], map: KiotMap): AppliedKiot {
     };
   };
 
+  // An item that carries the Mã Kiot of its product instead of a SKU: a line per Kiot product of
+  // the code ("A*2+B": two A and one B for each unit sold), asked about by Kiot code.
+  const mapKiotCode = (item: WaybillItem, shop: Shop): WaybillItem => {
+    const code = (item.kiotCode ?? "").replace(/\s+/g, " ").trim();
+    const parts = parseComboSku(code) ?? [{ sku: code, count: 1 }];
+    const lines = parts.map((part): KiotLine => {
+      const entry = map.resolveKiotCode(part.sku);
+      if (!entry) unknownCodes.add(part.sku);
+      return { ...line(part.sku, item.quantity * part.count, entry, shop), kiotCode: entry?.kiotCode ?? part.sku };
+    });
+    return { ...item, kiotLines: lines };
+  };
+
   const mapItem = (item: WaybillItem, shop: Shop): WaybillItem => {
-    if (!item.sku) return item;
+    if (!item.sku) return item.kiotCode ? mapKiotCode(item, shop) : item;
     const parts = parseComboSku(item.sku);
     // A row the sheet lists for the SKU as a whole wins, combined or not. The lookup key drops
     // "*" and "+", so "A*2" would meet a real SKU "A2" (3 of "A*2" are 6 A, not 3 A2): a
@@ -273,9 +321,9 @@ export function applyKiotMap(pages: WaybillPage[], map: KiotMap): AppliedKiot {
   };
 
   const mapped = pages.map((page) => {
-    if (!page.items.some((item) => item.sku)) return page;
+    if (!page.items.some((item) => item.sku || item.kiotCode)) return page;
     const shop: Shop = { column: map.hasShops && page.shopName ? map.shopColumnFor(page.shopName) : null, name: page.shopName };
     return { ...page, items: page.items.map((item) => mapItem(item, shop)) };
   });
-  return { pages: mapped, missing: [...missing], conflicts: [...conflicts], unknownShops: [...unknownShops] };
+  return { pages: mapped, missing: [...missing], conflicts: [...conflicts], unknownCodes: [...unknownCodes], unknownShops: [...unknownShops] };
 }

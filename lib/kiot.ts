@@ -89,7 +89,7 @@ export class KiotCatalog {
   // improvement to the Excel, and a sheet that can't be reached must not stop the PDF being
   // sorted. Run it on pages whose SKUs already carry the master list's spelling.
   mapPages: SkuMapper = async (pages: WaybillPage[]): Promise<MappedPages> => {
-    if (!pages.some((page) => page.items.some((item) => item.sku))) {
+    if (!pages.some((page) => page.items.some((item) => item.sku || item.kiotCode))) {
       // Nothing to look up, so no fetch — but what the stored copy knows of the kho is still
       // what an order can be moved to.
       this.loading ??= this.loadStored();
@@ -106,7 +106,7 @@ export class KiotCatalog {
     }
 
     let result = applyKiotMap(pages, this.current.map);
-    if (result.missing.length > 0 && this.now() - this.lastAttempt > this.retryAfterMs && (await this.refresh())) {
+    if (result.missing.length + result.unknownCodes.length > 0 && this.now() - this.lastAttempt > this.retryAfterMs && (await this.refresh())) {
       result = applyKiotMap(pages, this.current.map);
     }
 
@@ -116,6 +116,9 @@ export class KiotCatalog {
     }
     if (result.missing.length > 0) {
       notices.push(`${result.missing.length} SKU chưa có trong bảng GIÁ FULL — để trống Mã Kiot, Kho Kiot, Kho gửi: ${listed(result.missing)}.`);
+    }
+    if (result.unknownCodes.length > 0) {
+      notices.push(`${result.unknownCodes.length} mã Kiot chưa có trong bảng GIÁ FULL — để trống Kho Kiot, Kho gửi: ${listed(result.unknownCodes)}.`);
     }
     if (result.conflicts.length > 0) {
       notices.push(`${result.conflicts.length} SKU có nhiều dòng khác nhau trong GIÁ FULL, đã lấy dòng đầu tiên: ${listed(result.conflicts)}.`);
