@@ -14,7 +14,10 @@ const NAV_GROUPS: { href: string; label: string }[][] = [
     { href: "/dashboard/dong-don", label: "Đóng đơn" },
     { href: "/dashboard/don-huy", label: "Nhận đơn huỷ" },
   ],
-  [{ href: "/dashboard/reconciliation", label: "Đối soát thanh toán" }],
+  [
+    { href: "/dashboard/reconciliation", label: "Đối soát thanh toán" },
+    { href: "/dashboard/chuyen-doi", label: "Chuyển đổi báo cáo" },
+  ],
 ];
 
 interface ShopOption {
