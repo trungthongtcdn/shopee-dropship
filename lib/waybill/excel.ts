@@ -6,25 +6,25 @@ import type { WaybillGroup, WaybillItem } from "./items";
 // groups so identical orders stand next to each other, and each group banded in its own
 // colour with a rule above it so the batches read at a glance from across a packing table.
 //
-//   Nhóm | Số đơn | Kho gửi | STT | Mã vận đơn | Phân loại | SL | Sản phẩm | Mã Kiot | Kho Kiot | Ghi chú
+//   Nhóm | Số đơn | Kho gửi | STT | Mã vận đơn | Phân loại | SL | Mã Kiot | Kho Kiot | Sản phẩm | Ghi chú
 //
 // Nhóm is the group's number, Số đơn how many identical orders it holds (bold orange when
 // more than one — that is the batch), Kho gửi the warehouse the order is sent from (left empty,
 // and shaded, while nobody has chosen it — see khoGiao.ts), STT the order's number in the file,
-// which is also the position of its label in the re-ordered PDF. Mã Kiot and Kho Kiot come from
-// the price sheet (kiotMap.ts). An order with several products repeats its group / kho / STT /
-// tracking code on each line, so filtering and sorting by any of them still work; the note is
-// written once, on the order's first line.
-const HEADERS = ["Nhóm", "Số đơn", "Kho gửi", "STT", "Mã vận đơn", "Phân loại", "SL", "Sản phẩm", "Mã Kiot", "Kho Kiot", "Ghi chú"] as const;
+// which is also the position of its label in the re-ordered PDF. Mã Kiot and Kho Kiot (before the
+// product, as the user asked on 2026-12-01) come from the price sheet (kiotMap.ts). An order with
+// several products repeats its group / kho / STT / tracking code on each line, so filtering and
+// sorting by any of them still work; the note is written once, on the order's first line.
+const HEADERS = ["Nhóm", "Số đơn", "Kho gửi", "STT", "Mã vận đơn", "Phân loại", "SL", "Mã Kiot", "Kho Kiot", "Sản phẩm", "Ghi chú"] as const;
 
 // 1-based column numbers.
-const COL = { group: 1, groupSize: 2, kho: 3, number: 4, tracking: 5, variant: 6, quantity: 7, name: 8, kiotCode: 9, kiotStore: 10, note: 11 } as const;
+const COL = { group: 1, groupSize: 2, kho: 3, number: 4, tracking: 5, variant: 6, quantity: 7, kiotCode: 8, kiotStore: 9, name: 10, note: 11 } as const;
 // Text the eye reads left to right, wrapped in its cell; the rest is centred.
 const TEXT_COLUMNS = new Set<number>([COL.tracking, COL.variant, COL.name, COL.kiotCode, COL.note]);
 
 // The warehouse's widths. A text column grows to its longest text, up to a limit; what
 // is longer wraps and the row grows with it, so nothing is cut off.
-const BASE_WIDTHS = [7, 8, 11, 7, 25.2, 25.3, 9.2, 65.2, 22, 11, 27.2];
+const BASE_WIDTHS = [7, 8, 11, 7, 25.2, 25.3, 9.2, 22, 11, 65.2, 27.2];
 const MAX_WIDTHS = new Map<number, number>([
   [COL.tracking, 30],
   [COL.variant, 40],
@@ -170,9 +170,9 @@ export async function buildWaybillExcel(groups: WaybillGroup[], alert: string | 
           page.trackingCode ?? "",
           item?.variant ?? "",
           item?.quantity ?? null,
-          item?.name ?? "",
           kiot.codes,
           kiot.stores,
+          item?.name ?? "",
           lineIndex === 0 ? (page.note ?? "") : "",
         ];
         const row = sheet.addRow(cells);

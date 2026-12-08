@@ -13,10 +13,10 @@ async function readBack(buffer: Buffer) {
 }
 
 // The sheet the warehouse gets in the Zalo group ("Danh sách đơn", the "mẫu file excel
-// Furni gửi KHO ĐÃ GOM"): Nhóm, Số đơn, Kho gửi, STT, Mã vận đơn, Phân loại, SL, Sản phẩm, Mã Kiot,
-// Kho Kiot, Ghi chú.
+// Furni gửi KHO ĐÃ GOM"): Nhóm, Số đơn, Kho gửi, STT, Mã vận đơn, Phân loại, SL, Mã Kiot, Kho Kiot,
+// Sản phẩm, Ghi chú.
 describe("buildWaybillExcel", () => {
-  const HEADERS = ["Nhóm", "Số đơn", "Kho gửi", "STT", "Mã vận đơn", "Phân loại", "SL", "Sản phẩm", "Mã Kiot", "Kho Kiot", "Ghi chú"];
+  const HEADERS = ["Nhóm", "Số đơn", "Kho gửi", "STT", "Mã vận đơn", "Phân loại", "SL", "Mã Kiot", "Kho Kiot", "Sản phẩm", "Ghi chú"];
 
   let index = 0;
   const order = (trackingCode: string, items: [string, string, number][], extra: Partial<WaybillPage> = {}): WaybillPage => ({
@@ -52,15 +52,15 @@ describe("buildWaybillExcel", () => {
     expect(sheet.columnCount).toBe(11);
   });
 
-  it("writes one row per product line: group, orders in group, kho gửi, STT, tracking code, variation, quantity, product", async () => {
+  it("writes one row per product line: group, orders in group, kho gửi, STT, tracking code, variation, quantity, Mã Kiot, Kho Kiot, product", async () => {
     const { rows } = await build();
     // Groups: the two "Ghế xoay" first (2 identical orders), then the singles by product name.
     expect(rows.slice(1)).toEqual([
-      [1, 2, "khoLuan", 1, "TRK_A1", "Đen", 1, "Ghế xoay", "", "", ""],
-      [1, 2, "khoLuan", 2, "TRK_A2", "Đen", 1, "Ghế xoay", "", "", ""],
-      [2, 1, "khoLuan", 3, "TRK_M1", "phi 100", 4, "Ống", "", "", ""],
-      [2, 1, "khoLuan", 3, "TRK_M1", "M6", 1, "Ốc vít", "", "", ""],
-      [3, 1, "khoLuan", 4, "TRK_N1", "D100", 2, "Piston", "", "", ""],
+      [1, 2, "khoLuan", 1, "TRK_A1", "Đen", 1, "", "", "Ghế xoay", ""],
+      [1, 2, "khoLuan", 2, "TRK_A2", "Đen", 1, "", "", "Ghế xoay", ""],
+      [2, 1, "khoLuan", 3, "TRK_M1", "phi 100", 4, "", "", "Ống", ""],
+      [2, 1, "khoLuan", 3, "TRK_M1", "M6", 1, "", "", "Ốc vít", ""],
+      [3, 1, "khoLuan", 4, "TRK_N1", "D100", 2, "", "", "Piston", ""],
     ]);
   });
 
@@ -88,7 +88,7 @@ describe("buildWaybillExcel", () => {
 
     const { rows } = await build([single, combo, scaled, unknown]);
 
-    const byTracking = new Map(rows.slice(1).map((row) => [row[4], [row[8], row[9]]]));
+    const byTracking = new Map(rows.slice(1).map((row) => [row[4], [row[7], row[8]]]));
     expect(byTracking.get("TRK_K1")).toEqual(["Piston_D100", "kho56"]);
     expect(byTracking.get("TRK_K2")).toEqual(["Chan_Ghe ×2\nBanh_Xe ×5", "kho56, khorem"]);
     expect(byTracking.get("TRK_K3")).toEqual(["Chan_Ghe ×6", "kho56"]);
@@ -119,7 +119,7 @@ describe("buildWaybillExcel", () => {
     const { rows } = await build([...pages, unread]);
     const last = rows[rows.length - 1];
     expect(last.slice(3, 5)).toEqual([5, "TRK_X"]);
-    expect([last[5], last[6] ?? null, last[7]]).toEqual(["", null, ""]);
+    expect([last[5], last[6] ?? null, last[9]]).toEqual(["", null, ""]);
     expect(String(last[10])).toMatch(/Không đọc được/);
   });
 
@@ -155,8 +155,8 @@ describe("buildWaybillExcel", () => {
 
   it("aligns like the sample: numbers centred, text left and wrapped, all at the top", async () => {
     const { sheet } = await build();
-    for (const address of ["A2", "B2", "C2", "D2", "G2", "J2"]) expect(sheet.getCell(address).alignment).toMatchObject({ horizontal: "center", vertical: "top" });
-    for (const address of ["E2", "F2", "H2", "I2", "K2"]) {
+    for (const address of ["A2", "B2", "C2", "D2", "G2", "I2"]) expect(sheet.getCell(address).alignment).toMatchObject({ horizontal: "center", vertical: "top" });
+    for (const address of ["E2", "F2", "H2", "J2", "K2"]) {
       expect(sheet.getCell(address).alignment).toMatchObject({ horizontal: "left", vertical: "top", wrapText: true });
     }
   });
@@ -180,29 +180,29 @@ describe("buildWaybillExcel", () => {
 
   it("uses the sample's column widths", async () => {
     const { sheet } = await build();
-    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((column) => sheet.getColumn(column).width)).toEqual([7, 8, 11, 7, 25.2, 25.3, 9.2, 65.2, 22, 11, 27.2]);
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((column) => sheet.getColumn(column).width)).toEqual([7, 8, 11, 7, 25.2, 25.3, 9.2, 22, 11, 65.2, 27.2]);
   });
 
   it("widens the product column for a long name, up to a limit, and lets a longer one wrap", async () => {
     const long = "Piston ghế xoay văn phòng D100 D120 D160 INOX không gỉ chất lượng cao";
     const { sheet } = await build([order("TRK_L1", [[long, "D100", 1]])]);
-    const width = sheet.getColumn(8).width!;
+    const width = sheet.getColumn(10).width!;
     expect(width).toBeGreaterThan(65.2);
     expect(width).toBeLessThanOrEqual(70);
     expect(sheet.getRow(2).height).toBe(25);
 
     const longer = `${long} ${long} ${long}`;
     const wrapped = await build([order("TRK_L2", [[longer, "D100", 1]])]);
-    expect(wrapped.sheet.getColumn(8).width).toBe(70);
+    expect(wrapped.sheet.getColumn(10).width).toBe(70);
     // the text wraps in its cell, and the row is as high as its lines need
     expect(wrapped.sheet.getRow(2).height).toBeGreaterThan(25);
-    expect(wrapped.sheet.getCell("H2").alignment?.wrapText).toBe(true);
+    expect(wrapped.sheet.getCell("J2").alignment?.wrapText).toBe(true);
   });
 
   it("keeps a name that fits the sample's width on one 25-high line", async () => {
     const sample = "Phụ Kiện GHẾ VĂN PHÒNG FREESHIP ghế xoay, bánh xe , chân ghế inox";
     const { sheet, rows } = await build([order("SPXVN06779130045A", [[sample, "5 bánh xe", 1]])]);
-    expect(rows[1]).toEqual([1, 1, "khoLuan", 1, "SPXVN06779130045A", "5 bánh xe", 1, sample, "", "", ""]);
+    expect(rows[1]).toEqual([1, 1, "khoLuan", 1, "SPXVN06779130045A", "5 bánh xe", 1, "", "", sample, ""]);
     expect(sheet.getRow(2).height).toBe(25);
   });
 
@@ -239,7 +239,7 @@ describe("buildWaybillExcel", () => {
   it("lists orders whose label hides products after all the others, in a group of their own", async () => {
     const hidden = order("TRK_H1", [["Ốc", "M6", 1]], { declaredTotalQuantity: 6 });
     const { rows } = await build([hidden, ...pages]);
-    expect(rows.at(-1)).toEqual([4, 1, "khoLuan", 5, "TRK_H1", "M6", 1, "Ốc", "", "", expect.stringMatching(/ẩn bớt/)]);
+    expect(rows.at(-1)).toEqual([4, 1, "khoLuan", 5, "TRK_H1", "M6", 1, "", "", "Ốc", expect.stringMatching(/ẩn bớt/)]);
   });
 
   it("still produces a valid workbook with only a header for an empty list", async () => {

@@ -277,14 +277,24 @@ function noteFor(page: WaybillPage): string | null {
 
 const collator = new Intl.Collator("vi");
 
+const firstItem = (page: WaybillPage) => [...page.items].sort((a, b) => itemKey(a).localeCompare(itemKey(b)))[0];
+
 function sortText(page: WaybillPage): string {
-  const first = [...page.items].sort((a, b) => itemKey(a).localeCompare(itemKey(b)))[0];
+  const first = firstItem(page);
   return `${first.name} ${first.variant}`;
 }
 
+// The Mã Kiot an order is listed under: its first product's (the one sortText goes by); "" when
+// the price sheet had none for it.
+function kiotKey(page: WaybillPage): string {
+  return firstItem(page).kiotLines?.find((line) => line.kiotCode)?.kiotCode ?? "";
+}
+
 // Orders with the same set of (name, variant, quantity) lines form one group.
-// Largest groups first — the warehouse packs the big batches in one go — then
-// by product name so near-identical singles land close together. Orders whose label
+// Groups of a Mã Kiot stand together (by Mã Kiot, then by the variation's name inside it, so
+// "Vi_Nau" HONDA, HONDA, TOYOTA, VINFAST are neighbours); groups the price sheet has no Mã Kiot
+// for come after them, largest first — the warehouse packs the big batches in one go — then by
+// product name so near-identical singles land close together. Orders whose label
 // hides some of their products come after all of those (still grouped with each other,
 // by what they show and the total they declare), and pages whose items couldn't be read
 // go last in their own group rather than disappearing. Inside a group the original PDF
@@ -310,8 +320,17 @@ export function groupWaybillPages(pages: WaybillPage[]): WaybillGroup[] {
   const bySize = (a: GroupedPage[], b: GroupedPage[]) =>
     b.length - a.length || collator.compare(sortText(a[0]), sortText(b[0]));
 
+  const byKiot = (a: GroupedPage[], b: GroupedPage[]) => {
+    const [kiotA, kiotB] = [kiotKey(a[0]), kiotKey(b[0])];
+    if (kiotA !== "" && kiotB !== "") {
+      return collator.compare(kiotA, kiotB) || collator.compare(firstItem(a[0]).variant, firstItem(b[0]).variant) || bySize(a, b);
+    }
+    if (kiotA !== "" || kiotB !== "") return kiotA !== "" ? -1 : 1;
+    return bySize(a, b);
+  };
+
   const groups: WaybillGroup[] = [
-    ...[...ordinary.values()].sort(bySize).map((groupPages) => ({ readable: true, hidden: false, pages: groupPages })),
+    ...[...ordinary.values()].sort(byKiot).map((groupPages) => ({ readable: true, hidden: false, pages: groupPages })),
     ...[...hidden.values()].sort(bySize).map((groupPages) => ({ readable: true, hidden: true, pages: groupPages })),
   ];
   if (unreadable.length > 0) groups.push({ readable: false, hidden: false, pages: unreadable });
