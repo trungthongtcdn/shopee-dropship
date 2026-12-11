@@ -45,7 +45,11 @@ async function applyTabPayload(
   // the cancellation family, where three sheet tabs share one table: without
   // this, syncing "delivery_failed" would see "cancelled" rows for the same
   // order as stale leftovers and soft-delete them.
-  scopeWhere: Record<string, unknown> = {}
+  scopeWhere: Record<string, unknown> = {},
+  // `revive`: a row that comes back after being soft-deleted is switched on again instead of
+  // created anew (needed where the key is unique, or the create can only fail).
+  // `refuseMassDelete`: a broken sheet (no rows, or most rows gone) deletes nothing.
+  safety: { revive?: boolean; refuseMassDelete?: boolean } = {}
 ): Promise<ApplyResult> {
   const existingRows = await delegate.findMany({
     where: { isActive: true, ...scopeWhere },
@@ -72,6 +76,21 @@ async function applyTabPayload(
 
   for (const row of diff.inserts) {
     try {
+      const dead = safety.revive ? await delegate.findFirst({ where: { ...whereOf(row), isActive: false } }) : null;
+      if (dead) {
+        const revived = await delegate.update({ where: { id: dead.id }, data: { ...mapRow(row), isActive: true, deletedAt: null } });
+        await prisma.syncLog.create({
+          data: {
+            sourceTab: tab,
+            sheetRowIndex: row.rowIndex,
+            changeType: "update",
+            oldValue: toJsonSafe(dead),
+            newValue: toJsonSafe(revived),
+          },
+        });
+        updated += 1;
+        continue;
+      }
       const created = await delegate.create({ data: mapRow(row) });
       await prisma.syncLog.create({
         data: { sourceTab: tab, sheetRowIndex: row.rowIndex, changeType: "insert", newValue: toJsonSafe(created) },
@@ -102,7 +121,17 @@ async function applyTabPayload(
     }
   }
 
-  for (const key of diff.softDeletes) {
+  const gone = diff.softDeletes.length;
+  const refused =
+    safety.refuseMassDelete && gone > 0 && (rows.length === 0 || (existing.length >= 10 && gone > existing.length / 2));
+  if (refused) {
+    rowErrors.push({
+      identifier: "mass-delete",
+      error: `không xoá ${gone}/${existing.length} dòng: tab gửi lên ${rows.length} dòng, kiểm tra lại sheet`,
+    });
+  }
+
+  for (const key of refused ? [] : diff.softDeletes) {
     try {
       const where = whereByExistingKey.get(key);
       if (!where) continue;
@@ -416,7 +445,10 @@ export function applyProductsPayload(rows: IncomingRow[]) {
     keyOfProductRow,
     whereOfProductRow,
     mapProductRow,
-    rows
+    rows,
+    {},
+    // The Report gets Mã Kiot, the price to collect and the payment match from these rows.
+    { revive: true, refuseMassDelete: true }
   );
 }
 

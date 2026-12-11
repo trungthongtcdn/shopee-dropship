@@ -104,6 +104,11 @@ async function applySync(request: NextRequest) {
   // report work that actually landed in the DB rather than work attempted.
   const applied = await APPLY_BY_TAB[tab](validRows);
 
+  // The Apps Script takes a 200 as success and never reads dbErrors: leave a trace here.
+  if (applied.rowErrors.length > 0) {
+    console.warn(`[sync] tab ${tab}: ${applied.rowErrors.length} lỗi, đầu tiên: ${applied.rowErrors[0].error.slice(0, 300)}`);
+  }
+
   return NextResponse.json({
     inserted: applied.inserted,
     updated: applied.updated,
