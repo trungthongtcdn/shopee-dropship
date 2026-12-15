@@ -2,6 +2,8 @@ import { prisma } from "@/lib/db";
 import { buildReportRows, type ReportRow } from "@/lib/report/buildReport";
 import { loadCancellationSummaries } from "@/lib/report/cancellationLookup";
 import { loadPriceHistory } from "@/lib/pricing/priceHistoryStore";
+import { paidInFullBefore } from "@/lib/report/paidInFull";
+import { currentShopSlug } from "@/lib/shops/context";
 import { returnCodeSearchClauses } from "@/lib/cancellation/returnTrackingCodes";
 import {
   buildOrderWhere,
@@ -55,7 +57,11 @@ export async function loadReportRows(filters: ReportFilters): Promise<ReportRow[
     }),
   ]);
 
-  return buildReportRows(orders, products, payments, cancellationByOrderId, { priceHistory, allLines }).filter(
+  return buildReportRows(orders, products, payments, cancellationByOrderId, {
+    priceHistory,
+    allLines,
+    paidInFullBefore: paidInFullBefore(currentShopSlug()),
+  }).filter(
     (row) =>
       !isNoiseCancelledOrder(row) &&
       matchesPaymentMatchFilter(row.paymentMatch, filters.paymentMatch) &&

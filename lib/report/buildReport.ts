@@ -75,6 +75,9 @@ export interface ReportContext {
   priceHistory?: Map<string, PricePoint[]>;
   // Every line of the orders shown, including those a filter left out.
   allLines?: LineInput[];
+  // Vietnamese day (yyyy-mm-dd): an order placed before it counts as paid in full, whatever the
+  // money received, as long as some money was received (see lib/report/paidInFull.ts).
+  paidInFullBefore?: string | null;
 }
 
 export function buildReportRows(
@@ -82,7 +85,7 @@ export function buildReportRows(
   products: ReportProductInput[],
   payments: ReportPaymentInput[],
   cancellationByOrderId: Map<string, CancellationSummary> = new Map(),
-  { priceHistory = new Map(), allLines = orders }: ReportContext = {}
+  { priceHistory = new Map(), allLines = orders, paidInFullBefore = null }: ReportContext = {}
 ): ReportRow[] {
   const match = productMatcher(products);
   const { amountByLine } = assignPayments(allLines, products, payments);
@@ -106,7 +109,8 @@ export function buildReportRows(
   return orders.map((order) => {
     const { product, kiotCode } = match(order);
     const quantity = order.lineQuantity ?? 1;
-    const price = product ? unitPrice(product, kiotCode, order.orderDate ? vnDateText(order.orderDate) : null) : null;
+    const orderDay = order.orderDate ? vnDateText(order.orderDate) : null;
+    const price = product ? unitPrice(product, kiotCode, orderDay) : null;
     const amountDue = price !== null ? price * quantity : null;
     const syncedAmountPaid = amountByLine.get(lineKey(order)) ?? null;
     const amountPaid = order.paidAmountOverride ?? syncedAmountPaid;
@@ -116,6 +120,9 @@ export function buildReportRows(
     if (amountDue !== null && amountDue !== 0 && amountPaid !== null) {
       diffPercent = (amountPaid - amountDue) / amountDue;
       paymentMatch = Math.abs(diffPercent) <= PAYMENT_MATCH_TOLERANCE ? "matched" : "not_matched";
+    }
+    if (paidInFullBefore && orderDay !== null && orderDay < paidInFullBefore && amountPaid !== null && amountPaid > 0) {
+      paymentMatch = "matched";
     }
 
     const cancellation = cancellationByOrderId.get(order.shopeeOrderId);
