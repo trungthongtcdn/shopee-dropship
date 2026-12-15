@@ -66,6 +66,19 @@ describe("Sync.shop2.gs", () => {
     expect(row.data["Lý do hủy"]).toBe("Hủy bởi người mua");
   });
 
+  // Someone renamed the tab "5.1Đơn hủy " to "5.1 Đơn hủy" (a space after 5.1): the script did not
+  // find it any more and silently stopped sending cancellations, for weeks.
+  it("finds the cancellation tab after a space was added or removed inside its name", () => {
+    const [orders, cancelled, returns, products] = fullWorkbook();
+    const renamed = { ...cancelled, getName: () => "5.1 Đơn hủy" };
+    const script = loadScripts(["Sync.shop2.gs"], { sheets: [orders, renamed, returns, products] });
+
+    script.run("syncAllTabs()");
+
+    const [row] = script.callFor("cancelled")[0].body.rows;
+    expect(row.data["Mã đơn hàng"]).toBe("261012EMH5BFWD");
+  });
+
   it("reads the product list from header row 1 and drops the padding rows that have no SKU", () => {
     const padding = Array.from({ length: 5 }, () => PADDING_PRODUCT_ROW);
     const script = loadScripts(["Sync.shop2.gs"], { sheets: fullWorkbook({ products: [product(), ...padding, product({ "MII - Mã phân loại": "311565665779", "Tên phân loại": "40 vít HH+ Tua vít" })] }) });
@@ -355,6 +368,72 @@ describe("PaymentSync.gs against the shop 2 payment file", () => {
     expect(script.calls[0].body.tab).toBe("payment_batch");
     expect(script.calls[0].body.batchLabel).toBe("12/10/2026-18/10/2026");
     expect(script.calls[0].body.rows).toHaveLength(3);
+  });
+
+  // Each week may also have a "<week>- Đền bù" tab (compensation): same banner and header row,
+  // but the money column is "Giá trị đền bù" instead of "Giá trị còn lại".
+  const COMPENSATION_HEADERS = [
+    "Tháng",
+    "Kỳ thanh toán",
+    "Mã đơn hàng",
+    "Mã sản phẩm",
+    "Tên hàng hóa",
+    "Tên NCC",
+    "Mã NCC",
+    "Số lượng",
+    "Đơn giá",
+    "Giá trị đền bù",
+  ];
+
+  function compensationSheet(extraRows: unknown[][] = []) {
+    return makeSheet("23/11/2026-30/11/2026- Đền bù", [
+      ...paymentBanner(),
+      COMPENSATION_HEADERS,
+      ["2026-11", "23/11/2026-30/11/2026", "26111375U562X", "46412114259_336051145727", "[FURNI HOME]", "NCC", "310812293272", 1, 50000, 50000],
+      ...extraRows,
+    ]);
+  }
+
+  it("reads the money of a compensation tab like any other week's", () => {
+    const script = loadScripts(["PaymentSync.gs"], {
+      external: { [PAYMENT_URL]: [...paymentSheets(), compensationSheet()] },
+      props: { PAYMENT_SHEET_URL: PAYMENT_URL },
+    });
+
+    script.run("syncPayment()");
+
+    const byKey = Object.fromEntries(script.calls[0].body.rows.map((row) => [`${row.data["Mã đơn hàng"]}/${row.data["Mã sản phẩm"]}`, row.data]));
+    expect(byKey["26111375U562X/336051145727"]["Giá trị còn lại"]).toBe(50000);
+    // The tab name carries a suffix after the date range; the range's end is still the pay date.
+    expect(String(byKey["26111375U562X/336051145727"]["Ngày thanh toán"])).toMatch(/^2026-11-(29|30)T/);
+  });
+
+  it("adds a compensation to what the same order line was already paid", () => {
+    const sameLine = ["2026-11", "23/11/2026-30/11/2026", "261015M9TWX1", "56668624957_311565665780", "Hộp", "NCC", "310812293272", 1, 1000, 1000];
+    const script = loadScripts(["PaymentSync.gs"], {
+      external: { [PAYMENT_URL]: [...paymentSheets(), compensationSheet([sameLine])] },
+      props: { PAYMENT_SHEET_URL: PAYMENT_URL },
+    });
+
+    script.run("syncPayment()");
+
+    const row = script.calls[0].body.rows.find((r) => r.data["Mã đơn hàng"] === "261015M9TWX1");
+    expect(row?.data["Giá trị còn lại"]).toBeCloseTo(59355.2, 2);
+  });
+
+  it("sends a compensation tab as its own batch, with its money under the usual column too", () => {
+    const script = loadScripts(["PaymentSync.gs"], {
+      external: { [PAYMENT_URL]: [...paymentSheets(), compensationSheet()] },
+      props: { PAYMENT_SHEET_URL: PAYMENT_URL },
+    });
+
+    script.run("syncPaymentBatches()");
+
+    expect(script.calls.map((call) => call.body.batchLabel)).toEqual(["12/10/2026-18/10/2026", "23/11/2026-30/11/2026- Đền bù"]);
+    const [line] = script.calls[1].body.rows;
+    expect(line.data["Mã đơn hàng"]).toBe("26111375U562X");
+    expect(line.data["Giá trị còn lại"]).toBe(50000);
+    expect(line.data["Giá trị đền bù"]).toBe(50000);
   });
 
   // Shop 2's payment file is editable, so the script can live in the file itself

@@ -104,6 +104,13 @@ A multi-line order gets one `PaymentRecord` per line/SKU; summing every line
 into one order-level total would make the Report page compare a single
 line's "Giá cần thu về" against the whole order's payment.
 
+A week can also have a compensation tab named like `23/11/2026-30/11/2026- Đền bù`
+(same banner and header row 8, but the money column is "Giá trị đền bù"). It is read
+like any week: its amount is added to the same (order, sku) total, its tab name's
+date range gives the pay date, and in the batch list it is its own batch with the
+amount also sent under "Giá trị còn lại". A tab with neither money column is still
+skipped with a `WARNING: skipping tab` line in the log.
+
 Deploy:
 
 1. Open "MII dữ liệu đối soát Luân up" → Extensions → Apps Script (same

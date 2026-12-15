@@ -31,6 +31,21 @@ var PAYMENT_HEADER_ROW = 8;
 var PAYMENT_DATA_START_ROW = 9;
 var PAYMENT_TAB = "payment";
 
+// A week may also have a compensation tab ("23/11/2026-30/11/2026- Đền bù"): the same banner
+// and header row, but its money column is "Giá trị đền bù" instead of "Giá trị còn lại".
+// Both are money received for an order line, so both are read, and both reach the backend
+// under "Giá trị còn lại".
+var PAYMENT_AMOUNT_HEADER = "Giá trị còn lại";
+var PAYMENT_AMOUNT_HEADERS = [PAYMENT_AMOUNT_HEADER, "Giá trị đền bù"];
+
+function paymentAmountColumn(headers) {
+  for (var i = 0; i < PAYMENT_AMOUNT_HEADERS.length; i++) {
+    var col = headers.indexOf(PAYMENT_AMOUNT_HEADERS[i]);
+    if (col !== -1) return col;
+  }
+  return -1;
+}
+
 function paymentComputeRowHash(values) {
   var raw = values.join("|");
   var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw);
@@ -50,17 +65,12 @@ function paymentRecordSyncError(message) {
 
 // The sheet has no per-row payment-date column — the tab name itself is the
 // date range (e.g. "07/09/2026-13/09/2026"), confirmed with Luân to use the
-// END date of that range as "Ngày thanh toán". Format is DD/MM/YYYY-DD/MM/YYYY.
+// END date of that range as "Ngày thanh toán". Format is DD/MM/YYYY-DD/MM/YYYY,
+// possibly followed by a label ("23/11/2026-30/11/2026- Đền bù").
 function paymentParseWeekEndDate(tabName) {
-  var parts = tabName.split("-");
-  if (parts.length !== 2) return null;
-  var endParts = parts[1].split("/");
-  if (endParts.length !== 3) return null;
-  var day = Number(endParts[0]);
-  var month = Number(endParts[1]);
-  var year = Number(endParts[2]);
-  if (isNaN(day) || isNaN(month) || isNaN(year)) return null;
-  return new Date(year, month - 1, day);
+  var match = /(\d{1,2})\/(\d{1,2})\/(\d{4})\s*-\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(tabName);
+  if (!match) return null;
+  return new Date(Number(match[6]), Number(match[5]) - 1, Number(match[4]));
 }
 
 // The payment file: the one at PAYMENT_SHEET_URL when that script property is set
@@ -94,7 +104,8 @@ function paymentReportWrongFile(ss) {
   );
 }
 
-// Sums "Giá trị còn lại" per (Mã đơn hàng, Mã sản phẩm) pair across every
+// Sums "Giá trị còn lại" (or "Giá trị đền bù" on a compensation tab) per
+// (Mã đơn hàng, Mã sản phẩm) pair across every
 // weekly tab in the payment file — a multi-line order gets one row PER
 // LINE here, never combined across different SKUs.
 // Returns null (nothing to push) when the file could not be read as a payment file.
@@ -114,7 +125,7 @@ function readPaymentRows() {
     var headers = sheet.getRange(PAYMENT_HEADER_ROW, 1, 1, lastColumn).getValues()[0];
     var orderIdCol = headers.indexOf("Mã đơn hàng");
     var skuCol = headers.indexOf("Mã sản phẩm");
-    var amountCol = headers.indexOf("Giá trị còn lại");
+    var amountCol = paymentAmountColumn(headers);
     if (orderIdCol === -1 || skuCol === -1 || amountCol === -1) {
       Logger.log("WARNING: skipping tab (unexpected header layout): " + sheet.getName());
       return;
@@ -241,7 +252,7 @@ function readPaymentBatches() {
 
     var headers = sheet.getRange(PAYMENT_HEADER_ROW, 1, 1, lastColumn).getValues()[0];
     var orderIdCol = headers.indexOf("Mã đơn hàng");
-    var amountCol = headers.indexOf("Giá trị còn lại");
+    var amountCol = paymentAmountColumn(headers);
     if (orderIdCol === -1 || amountCol === -1) {
       Logger.log("WARNING: skipping tab (unexpected header layout): " + sheet.getName());
       return;
@@ -259,6 +270,9 @@ function readPaymentBatches() {
       headers.forEach(function (header, colIndex) {
         if (header) data[header] = rowValues[colIndex];
       });
+      // The backend reads the money from "Giá trị còn lại"; a compensation tab calls it
+      // "Giá trị đền bù" (kept as well).
+      data[PAYMENT_AMOUNT_HEADER] = rowValues[amountCol];
       rows.push({
         rowIndex: PAYMENT_DATA_START_ROW + i,
         hash: paymentComputeRowHash(rowValues),
