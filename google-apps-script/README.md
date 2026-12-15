@@ -205,6 +205,7 @@ Not synced: `delivered_orders` and `delivery_failed` (shop 2 has no such tabs, a
 
 Things in this workbook the script deals with, so nobody has to remember them:
 
+- `5.1Đơn hủy ` carries two kinds of orders. The script sends them all as `cancelled`; the server files the rows whose `Lý do hủy` says "Giao hàng thất bại" as `delivery_failed`, so the Đơn hoàn huỷ page shows them under "Giao thất bại" and the rest under "Đã huỷ". Nothing to do in the sheet.
 - The cancellation tab's real name ends with a space (`5.1Đơn hủy `). Tabs are found with surrounding space ignored; renaming the tab to anything else stops that tab from syncing.
 - `1. Danh sách sản phẩm` has about 900 padding rows (vendor name filled down, no product). Rows without a SKU (`MII - Mã phân loại`) are dropped; so are rows without `Mã đơn hàng` on the other tabs.
 - The returns tab names two columns differently from shop 1: `Kho hàng` and `NCC ghi chú`. They are also sent as `Tên kho hàng` and `NCC note`, which is what the server reads (the returns page shows "Ghi chú NCC").

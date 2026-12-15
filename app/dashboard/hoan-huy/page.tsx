@@ -5,7 +5,8 @@ import { ZaloGroupPicker } from "../ZaloGroupPicker";
 import { parsePage, parsePageSize, totalPagesFor } from "../pageSize";
 import { HoanHuyRow, type HoanHuySummary, type HoanHuyDetails, type ReceiptOption } from "./HoanHuyRow";
 import { loadOverdueWarnings } from "@/lib/cancellation/overdueWarnings";
-import { loadCancellationRows, parseCancellationFilters, showsCancelledOrders } from "@/lib/cancellation/loadCancellationRows";
+import { loadCancellationRows, parseCancellationFilters } from "@/lib/cancellation/loadCancellationRows";
+import { cancelledNeedsTrackingCode } from "@/lib/cancellation/cancelledRules";
 import { RECEIPT_LABELS, loadReceiptStatuses } from "@/lib/cancellation/receiptStatus";
 import { loadComplaintNotes } from "@/lib/cancellation/complaintNotes";
 import { supplierNoteOf, timeColumnOf } from "@/lib/cancellation/editCancellation";
@@ -107,9 +108,8 @@ export default async function HoanHuyPage({
   // count regardless of which tab is active, and the active tab's rows are
   // just a slice of this same set (in-memory, same convention as the other
   // computed-filter fields on the Report page).
-  const includeCancelled = showsCancelledOrders(currentShopSlug());
   const [allRows, overdueWarningConfig, overdueWarnings] = await Promise.all([
-    loadCancellationRows({ q: filters.q, types: [], includeCancelled }),
+    loadCancellationRows({ q: filters.q, types: [], cancelledNeedsTrackingCode: cancelledNeedsTrackingCode(currentShopSlug()) }),
     prisma.zaloWatchConfig.findUnique({ where: { purpose: OVERDUE_WARNING_PURPOSE } }),
     loadOverdueWarnings(),
   ]);
@@ -131,9 +131,7 @@ export default async function HoanHuyPage({
   const countReturned = facetRows.filter((r) => r.type === "returned_refunded").length;
   const filteredRows = types.length > 0 ? facetRows.filter((r) => types.includes(r.type)) : facetRows;
 
-  const typeOptions = (includeCancelled ? ["cancelled", "delivery_failed", "returned_refunded"] : ["delivery_failed", "returned_refunded"]).map(
-    (value) => ({ value, label: typeLabel(value) })
-  );
+  const typeOptions = ["cancelled", "delivery_failed", "returned_refunded"].map((value) => ({ value, label: typeLabel(value) }));
   const receiptOptions = [
     ...(["received_full", "received_partial", "not_received", "not_needed"] as const).map((value) => ({ value, label: RECEIPT_LABELS[value] })),
     { value: NO_VALUE, label: "(Trống)" },
@@ -188,11 +186,9 @@ export default async function HoanHuyPage({
         <a className={`filter-pill${types.length === 0 ? " active" : ""}`} href={tabHref(undefined)}>
           Tất cả ({facetRows.length})
         </a>
-        {includeCancelled ? (
-          <a className={`filter-pill${activeType === "cancelled" ? " active" : ""}`} href={tabHref("cancelled")}>
-            Đã huỷ ({countCancelled})
-          </a>
-        ) : null}
+        <a className={`filter-pill${activeType === "cancelled" ? " active" : ""}`} href={tabHref("cancelled")}>
+          Đã huỷ ({countCancelled})
+        </a>
         <a className={`filter-pill${activeType === "delivery_failed" ? " active" : ""}`} href={tabHref("delivery_failed")}>
           Giao thất bại ({countDeliveryFailed})
         </a>

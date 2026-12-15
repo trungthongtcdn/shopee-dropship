@@ -21,7 +21,7 @@ async function seedOrder(shopeeOrderId: string, extra: Record<string, unknown> =
 
 async function seedCancellation(
   shopeeOrderId: string,
-  type: "delivery_failed" | "returned_refunded",
+  type: "cancelled" | "delivery_failed" | "returned_refunded",
   extra: Record<string, unknown> = {}
 ) {
   return prisma.cancellation.create({
@@ -126,6 +126,56 @@ describe("loadOverdueWarnings", () => {
     const warnings = await loadOverdueWarnings();
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatchObject({ shopeeOrderId: "SPOV011", daysOverdue: 30 });
+  });
+
+  // "đơn đã huỷ & giao thất bại: sau 1 ngày kể từ ngày huỷ thành công" (Luân's table).
+  describe("cancelled orders", () => {
+    it("flags a cancelled row past 1 day with no status filled in", async () => {
+      await seedOrder("SPOV020");
+      await seedCancellation("SPOV020", "cancelled", { cancelledAt: hoursAgo(24 + 1), trackingCode: "SPX20" });
+
+      const warnings = await loadOverdueWarnings();
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatchObject({ shopeeOrderId: "SPOV020", type: "cancelled", alreadyWarned: false });
+    });
+
+    it("does not flag a cancelled row still under 1 day", async () => {
+      await seedOrder("SPOV021");
+      await seedCancellation("SPOV021", "cancelled", { cancelledAt: hoursAgo(1), trackingCode: "SPX21" });
+
+      expect(await loadOverdueWarnings()).toHaveLength(0);
+    });
+
+    it("stops flagging once the receipt status is filled in", async () => {
+      await seedOrder("SPOV022", { cancelReceiptStatus: "not_received" });
+      await seedCancellation("SPOV022", "cancelled", { cancelledAt: hoursAgo(5 * 24), trackingCode: "SPX22" });
+
+      expect(await loadOverdueWarnings()).toHaveLength(0);
+    });
+
+    it("skips a cancelled order with no tracking code for shop 1, which only lists shipped ones", async () => {
+      await seedOrder("SPOV023");
+      await seedCancellation("SPOV023", "cancelled", { cancelledAt: hoursAgo(5 * 24) });
+
+      expect(await loadOverdueWarnings("shop_1")).toHaveLength(0);
+    });
+
+    it("flags a cancelled order with no tracking code for a shop without that rule", async () => {
+      await seedOrder("SPOV024");
+      await seedCancellation("SPOV024", "cancelled", { cancelledAt: hoursAgo(5 * 24) });
+
+      const warnings = await loadOverdueWarnings("shop_2");
+      expect(warnings.map((w) => w.shopeeOrderId)).toEqual(["SPOV024"]);
+    });
+
+    it("warns once for an order that is both cancelled and a delivery failure", async () => {
+      await seedOrder("SPOV025");
+      await seedCancellation("SPOV025", "cancelled", { cancelledAt: hoursAgo(5 * 24), trackingCode: "SPX25" });
+      await seedCancellation("SPOV025", "delivery_failed", { cancelledAt: hoursAgo(5 * 24), trackingCode: "SPX25" });
+
+      const warnings = await loadOverdueWarnings();
+      expect(warnings.map((w) => w.type)).toEqual(["delivery_failed"]);
+    });
   });
 
   afterAll(async () => {

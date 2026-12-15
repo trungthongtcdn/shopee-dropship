@@ -7,6 +7,7 @@ export const OVERDUE_WARNING_PURPOSE = "overdue_warning";
 const TYPE_LABELS = {
   returned_refunded: "THHT",
   delivery_failed: "Giao thất bại",
+  cancelled: "Đã huỷ",
 } as const;
 
 export interface OverdueWarningPollCycleResult {

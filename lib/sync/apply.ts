@@ -10,6 +10,8 @@ import { loadPriceHistory, savePriceHistory } from "@/lib/pricing/priceHistorySt
 import { recordSyncReceipt } from "@/lib/sync/receipts";
 import { productMatcher } from "@/lib/report/matching";
 import { vnDateText } from "@/lib/format/vnTime";
+import { currentShopSlug } from "@/lib/shops/context";
+import { isDeliveryFailedCancellation, splitsDeliveryFailedFromCancelled } from "@/lib/cancellation/cancelledRules";
 
 interface RowError {
   identifier: string;
@@ -427,7 +429,52 @@ function applyCancellationTabPayload(tab: SyncTab, type: CancellationType, rows:
 }
 
 export function applyCancelledPayload(rows: IncomingRow[]) {
-  return applyCancellationTabPayload("cancelled", CancellationType.cancelled, rows);
+  return splitsDeliveryFailedFromCancelled(currentShopSlug())
+    ? applySplitCancelledPayload(rows)
+    : applyCancellationTabPayload("cancelled", CancellationType.cancelled, rows);
+}
+
+function orderIdOfCancellationRow(row: IncomingRow): string {
+  return String(getByHeader(row.data, "Mã đơn hàng") ?? "").trim();
+}
+
+// A shop whose one cancellation tab (5.1) also lists the orders Shopee cancelled after a failed
+// delivery: those orders become "delivery_failed" rows and the rest stay "cancelled", the same
+// two types a shop with a 4.2 tab gets from its two tabs. An order counts as a delivery failure
+// when any of its lines says so.
+export async function applySplitCancelledPayload(rows: IncomingRow[]): Promise<ApplyResult> {
+  const failedOrderIds = new Set(rows.filter(isDeliveryFailedCancellation).map(orderIdOfCancellationRow));
+  const failedRows = rows.filter((row) => failedOrderIds.has(orderIdOfCancellationRow(row)));
+  const otherRows = rows.filter((row) => !failedOrderIds.has(orderIdOfCancellationRow(row)));
+
+  await retypeCancelledAsDeliveryFailed([...failedOrderIds]);
+
+  const cancelled = await applyCancellationTabPayload("cancelled", CancellationType.cancelled, otherRows);
+  const deliveryFailed = await applyCancellationTabPayload("delivery_failed", CancellationType.delivery_failed, failedRows);
+  return {
+    inserted: cancelled.inserted + deliveryFailed.inserted,
+    updated: cancelled.updated + deliveryFailed.updated,
+    softDeleted: cancelled.softDeleted + deliveryFailed.softDeleted,
+    rowErrors: [...cancelled.rowErrors, ...deliveryFailed.rowErrors],
+  };
+}
+
+// Orders stored as "cancelled" before this split existed (or before their reason said so)
+// change type in place, so what staff typed on them and the "already warned" mark stay.
+// An order that already has a delivery_failed row, live or soft-deleted, is left alone: the
+// pair (order, type) is unique, and the stale cancelled row is then dropped by the sync.
+async function retypeCancelledAsDeliveryFailed(orderIds: string[]): Promise<void> {
+  if (orderIds.length === 0) return;
+  const taken = await prisma.cancellation.findMany({
+    where: { shopeeOrderId: { in: orderIds }, type: CancellationType.delivery_failed },
+    select: { shopeeOrderId: true },
+  });
+  const free = orderIds.filter((id) => !taken.some((row) => row.shopeeOrderId === id));
+  if (free.length === 0) return;
+  await prisma.cancellation.updateMany({
+    where: { shopeeOrderId: { in: free }, type: CancellationType.cancelled, isActive: true },
+    data: { type: CancellationType.delivery_failed },
+  });
 }
 
 export function applyDeliveryFailedPayload(rows: IncomingRow[]) {

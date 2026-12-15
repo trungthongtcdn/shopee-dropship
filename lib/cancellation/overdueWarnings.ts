@@ -1,14 +1,21 @@
 import { prisma } from "@/lib/db";
 import type { CancellationType } from "@prisma/client";
+import { currentShopSlug } from "@/lib/shops/context";
+import { cancelledHasTrackingWhere, cancelledNeedsTrackingCode, deliveryFailedOrderIds } from "@/lib/cancellation/cancelledRules";
 
-// Both thresholds requested by Luân: a "Trả hàng hoàn tiền" (THHT) row is
-// overdue 5 days after the buyer's complaint; a "Giao thất bại" (4.2) row is
-// overdue 1 day after Shopee marks the cancellation done — in both cases
-// only while the order still has no "Trạng thái nhận huỷ" AND no "TT khiếu
-// nại huỷ" filled in (i.e. nobody has started handling it yet).
-const THRESHOLD_HOURS: Record<"returned_refunded" | "delivery_failed", number> = {
+// The thresholds requested by Luân: a "Trả hàng hoàn tiền" (THHT) row is
+// overdue 5 days after the buyer's complaint; a "Giao thất bại" (4.2) row and
+// a "Đã huỷ" row are overdue 1 day after Shopee marks the cancellation done —
+// in all cases only while the order still has no "Trạng thái nhận huỷ" AND no
+// "TT khiếu nại huỷ" filled in (i.e. nobody has started handling it yet).
+type OverdueType = "returned_refunded" | "delivery_failed" | "cancelled";
+
+const OVERDUE_TYPES: OverdueType[] = ["returned_refunded", "delivery_failed", "cancelled"];
+
+const THRESHOLD_HOURS: Record<OverdueType, number> = {
   returned_refunded: 5 * 24,
   delivery_failed: 1 * 24,
+  cancelled: 1 * 24,
 };
 
 // "Trạng thái Trả hàng/Hoàn tiền" while the parcel is still on its way back: there is nothing
@@ -23,7 +30,7 @@ function isBuyerStillReturning(returnRefundStatus: string | null): boolean {
 export interface OverdueWarningRow {
   cancellationId: number;
   shopeeOrderId: string;
-  type: "returned_refunded" | "delivery_failed";
+  type: OverdueType;
   triggerAt: Date;
   daysOverdue: number;
   alreadyWarned: boolean;
@@ -33,10 +40,18 @@ export interface OverdueWarningRow {
 // alreadyWarned) and the Zalo poller (which only acts on rows where
 // alreadyWarned is false) — one query, two different filters on top of it,
 // so the two surfaces can never disagree about what counts as overdue.
-export async function loadOverdueWarnings(): Promise<OverdueWarningRow[]> {
-  const types: CancellationType[] = ["returned_refunded", "delivery_failed"];
-  const rows = await prisma.cancellation.findMany({
-    where: { isActive: true, type: { in: types } },
+//
+// Which "Đã huỷ" rows count follows the page (see loadCancellationRows): shop 1 only
+// the ones with a tracking code, and never an order that is also a "Giao thất bại" row.
+export async function loadOverdueWarnings(shopSlug: string = currentShopSlug()): Promise<OverdueWarningRow[]> {
+  const types: CancellationType[] = OVERDUE_TYPES;
+  const failedOrderIds = await deliveryFailedOrderIds();
+  const found = await prisma.cancellation.findMany({
+    where: {
+      isActive: true,
+      type: { in: types },
+      ...(cancelledNeedsTrackingCode(shopSlug) ? cancelledHasTrackingWhere() : {}),
+    },
     select: {
       id: true,
       shopeeOrderId: true,
@@ -47,6 +62,7 @@ export async function loadOverdueWarnings(): Promise<OverdueWarningRow[]> {
       returnRefundStatus: true,
     },
   });
+  const rows = found.filter((row) => !(row.type === "cancelled" && failedOrderIds.has(row.shopeeOrderId)));
   if (rows.length === 0) return [];
 
   const orderIds = [...new Set(rows.map((r) => r.shopeeOrderId))];
@@ -67,7 +83,7 @@ export async function loadOverdueWarnings(): Promise<OverdueWarningRow[]> {
   const now = Date.now();
   const warnings: OverdueWarningRow[] = [];
   for (const row of rows) {
-    if (row.type !== "returned_refunded" && row.type !== "delivery_failed") continue;
+    if (row.type !== "returned_refunded" && row.type !== "delivery_failed" && row.type !== "cancelled") continue;
     if (!unresolvedOrderIds.has(row.shopeeOrderId)) continue;
     if (isBuyerStillReturning(row.returnRefundStatus)) continue;
 
