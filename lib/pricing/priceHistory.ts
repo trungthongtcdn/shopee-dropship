@@ -55,19 +55,20 @@ export function priceOn(history: PricePoint[], date: string | null): number | nu
   return (inForce[inForce.length - 1] ?? sorted[0]).collectPrice;
 }
 
-const DMY_RE = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/;
+const DMY_RE = /^(\d{1,2})([/-])(\d{1,2})\2(\d{2}|\d{4})$/;
 
 // The "THỜI GIAN ÁP DỤNG" cell as a yyyy-mm-dd Vietnamese date. A date cell arrives from Apps
-// Script as an ISO instant; a typed one is day/month/year, which `new Date` would read the American
-// way, so it is taken apart by hand. Anything else counts as no date.
+// Script as an ISO instant; a typed one is day-month-year (dd-mm-yyyy, or with slashes), which
+// `new Date` would read the American way, so it is taken apart by hand. Anything else counts as
+// no date.
 export function sheetDateText(value: string | number | undefined): string {
   if (typeof value !== "string") return "";
   const text = value.trim();
 
   const dmy = DMY_RE.exec(text);
   if (dmy) {
-    const year = dmy[3].length === 2 ? 2000 + Number(dmy[3]) : Number(dmy[3]);
-    const month = Number(dmy[2]);
+    const year = dmy[4].length === 2 ? 2000 + Number(dmy[4]) : Number(dmy[4]);
+    const month = Number(dmy[3]);
     const day = Number(dmy[1]);
     const date = new Date(Date.UTC(year, month - 1, day));
     const real = date.getUTCMonth() === month - 1 && date.getUTCDate() === day;

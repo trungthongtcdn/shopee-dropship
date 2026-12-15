@@ -36,10 +36,12 @@ tab or a column the server reads is missing, the run fails (Google mails the
 trigger's owner) and nothing is sent; the Report page also turns red when no price
 list has arrived for 26 hours.
 
-A date written in a "THỜI GIAN ÁP DỤNG" column (best as year-month-day, e.g. 2026-11-03: the
-workbooks use a US locale, which reads 03/11 as 11 March) says from which
-order date the row's price applies; without one a changed price applies from the
-day the app first sees it.
+A date written in a "THỜI GIAN ÁP DỤNG" column, in day, month, year order (dd/mm/yyyy, e.g.
+03/11/2026; dd-mm-yyyy is read the same way), says from which order date the row's price applies;
+without one a changed price applies from the day the app first sees it. The workbooks use a US
+locale, which reads a typed 03/11/2026 as 11 March. Either format the column as plain text
+(Format > Number > Plain text), so a typed date stays exactly as typed, or set the workbook's
+locale to Vietnam.
 
 This sheet's tab uses a normal row-1 header (no "MII điền" banner row like
 the Shopee workbook), so `PricingSync.gs` reads headers from row 1, data from

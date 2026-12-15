@@ -78,6 +78,13 @@ describe("sheetDateText", () => {
     expect(sheetDateText("03/11/26")).toBe("2026-11-03");
   });
 
+  it("reads a typed day-month-year with dashes the same way", () => {
+    expect(sheetDateText("03-11-2026")).toBe("2026-11-03");
+    expect(sheetDateText("26-10-2026")).toBe("2026-10-26");
+    expect(sheetDateText("3-11-26")).toBe("2026-11-03");
+    expect(sheetDateText("31-02-2026")).toBe("");
+  });
+
   it("reads anything that is not a full date as no date", () => {
     expect(sheetDateText(undefined)).toBe("");
     expect(sheetDateText("")).toBe("");
