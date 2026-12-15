@@ -31,6 +31,16 @@ Deploy it the same way as `Sync.gs`, but bound to the *other* spreadsheet:
 5. Run `syncPricing` once, confirm `products.kiot_code`/`collect_price` populate for existing SKUs.
 6. Run `createPricingTimeTrigger` once (polls every 30 minutes — this data changes far less often than order status).
 
+A number in front of the tab name ("1.THÔNG TIN HÀNG HOÁ") is ignored. If the
+tab or a column the server reads is missing, the run fails (Google mails the
+trigger's owner) and nothing is sent; the Report page also turns red when no price
+list has arrived for 26 hours.
+
+A date written in a "THỜI GIAN ÁP DỤNG" column (best as year-month-day, e.g. 2026-11-03: the
+workbooks use a US locale, which reads 03/11 as 11 March) says from which
+order date the row's price applies; without one a changed price applies from the
+day the app first sees it.
+
 This sheet's tab uses a normal row-1 header (no "MII điền" banner row like
 the Shopee workbook), so `PricingSync.gs` reads headers from row 1, data from
 row 2 — do not copy `Sync.gs`'s `HEADER_ROW = 2` convention onto it.

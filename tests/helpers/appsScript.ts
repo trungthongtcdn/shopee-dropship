@@ -13,10 +13,11 @@ export interface FakeSheet {
   getName(): string;
   getLastRow(): number;
   getLastColumn(): number;
-  getRange(row: number, col: number, numRows?: number, numCols?: number): { getValues(): unknown[][] };
+  getRange(row: number, col: number, numRows?: number, numCols?: number): { getValues(): unknown[][]; getDisplayValues(): string[][] };
 }
 
-export function makeSheet(name: string, grid: Grid): FakeSheet {
+// `shown` holds what the screen shows where that differs from the value (date cells).
+export function makeSheet(name: string, grid: Grid, shown: Record<string, string> = {}): FakeSheet {
   const width = grid.reduce((max, row) => Math.max(max, row.length), 0);
   return {
     getName: () => name,
@@ -33,6 +34,10 @@ export function makeSheet(name: string, grid: Grid): FakeSheet {
         }
         return out;
       },
+      getDisplayValues: () =>
+        Array.from({ length: numRows }, (_, r) =>
+          Array.from({ length: numCols }, (_, c) => shown[`${row + r}:${col + c}`] ?? String(grid[row - 1 + r]?.[col - 1 + c] ?? ""))
+        ),
     }),
   };
 }
