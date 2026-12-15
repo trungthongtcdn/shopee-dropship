@@ -304,6 +304,30 @@ enum ChangeType {
   delete
 }
 
+// The price a SKU had from a date on: an order is owed the price of the day it was placed
+// (see lib/pricing/priceHistory.ts).
+model PriceHistory {
+  id            Int      @id @default(autoincrement())
+  sku           String
+  effectiveFrom String   @map("effective_from") // yyyy-mm-dd, giờ Việt Nam
+  collectPrice  Float    @map("collect_price")
+  sheetDate     String   @default("") @map("sheet_date") // "THỜI GIAN ÁP DỤNG" as last seen
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([sku, effectiveFrom])
+  @@map("price_history")
+}
+
+// When a sheet tab last delivered rows the app could use, so a sync that stops without an
+// error still shows on the web.
+model SyncReceipt {
+  tab        String   @id
+  receivedAt DateTime @map("received_at")
+  rowCount   Int      @map("row_count")
+
+  @@map("sync_receipts")
+}
+
 model SyncLog {
   id            Int        @id @default(autoincrement())
   sourceTab     SourceTab  @map("source_tab")

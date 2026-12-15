@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { buildReportRows, type ReportRow } from "@/lib/report/buildReport";
 import { loadCancellationSummaries } from "@/lib/report/cancellationLookup";
+import { loadPriceHistory } from "@/lib/pricing/priceHistoryStore";
 import { returnCodeSearchClauses } from "@/lib/cancellation/returnTrackingCodes";
 import {
   buildOrderWhere,
@@ -39,13 +40,22 @@ export async function loadReportRows(filters: ReportFilters): Promise<ReportRow[
     }),
     prisma.product.findMany({
       where: { isActive: true },
-      select: { categoryName: true, sku: true, kiotCode: true, collectPrice: true },
+      select: { productName: true, categoryName: true, sku: true, kiotCode: true, collectPrice: true },
     }),
     prisma.paymentRecord.findMany({ select: { shopeeOrderId: true, sku: true, amount: true } }),
   ]);
-  const cancellationByOrderId = await loadCancellationSummaries([...new Set(orders.map((o) => o.shopeeOrderId))]);
+  const orderIds = [...new Set(orders.map((o) => o.shopeeOrderId))];
+  const [cancellationByOrderId, priceHistory, allLines] = await Promise.all([
+    loadCancellationSummaries(orderIds),
+    loadPriceHistory(),
+    // A filter can leave out some lines of an order; which line a payment belongs to depends on all of them.
+    prisma.order.findMany({
+      where: { isActive: true, shopeeOrderId: { in: orderIds } },
+      select: { shopeeOrderId: true, productName: true, categoryName: true },
+    }),
+  ]);
 
-  return buildReportRows(orders, products, payments, cancellationByOrderId).filter(
+  return buildReportRows(orders, products, payments, cancellationByOrderId, { priceHistory, allLines }).filter(
     (row) =>
       !isNoiseCancelledOrder(row) &&
       matchesPaymentMatchFilter(row.paymentMatch, filters.paymentMatch) &&

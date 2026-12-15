@@ -177,6 +177,23 @@ describe("applyPaymentPayload", () => {
     });
   });
 
+  it("dates the line that shares the paid SKU's Kiot code when no line carries its variation name", async () => {
+    const product = (sku: string, categoryName: string) =>
+      prisma.product.create({
+        data: { sku, productName: sku, categoryName, kiotCode: "Bo_05", importPrice: 1, rawRowHash: "seed", sheetRowIndex: 2 },
+      });
+    await product("SKU-A", "5 Bánh Xe");
+    await product("SKU-B", "5 BÁNH XE L1");
+    await prisma.order.create({
+      data: { shopeeOrderId: "SP001", categoryName: "5 Bánh Xe", productName: "SKU-A", status: "x", rawRowHash: "seed", sheetRowIndex: 1 },
+    });
+
+    await applyPaymentPayload([paymentRow(2, "hash-1", "SP001", "SKU-B", 100, "2026-11-08T00:00:00.000Z")]);
+
+    const line = await prisma.order.findFirstOrThrow({ where: { shopeeOrderId: "SP001" } });
+    expect(line.paidAt?.toISOString()).toBe("2026-11-08T00:00:00.000Z");
+  });
+
   afterAll(async () => {
     await prisma.syncLog.deleteMany();
     await prisma.paymentRecord.deleteMany();

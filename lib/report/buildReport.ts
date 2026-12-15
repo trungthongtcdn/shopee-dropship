@@ -1,5 +1,10 @@
 import { deriveDeliveryResult, type DeliveryResult } from "./deliveryResult";
 import type { CancellationSummary } from "./cancellationLookup";
+import { assignPayments, lineKey, productMatcher, type LineInput, type ReportPaymentInput, type ReportProductInput } from "./matching";
+import { priceOn, type PricePoint } from "@/lib/pricing/priceHistory";
+import { vnDateText } from "@/lib/format/vnTime";
+
+export type { ReportPaymentInput, ReportProductInput };
 
 export interface ReportOrderInput {
   id: number;
@@ -20,19 +25,6 @@ export interface ReportOrderInput {
   note: string | null;
   luanCheck: boolean;
   paidAmountOverride: number | null;
-}
-
-export interface ReportProductInput {
-  categoryName: string | null;
-  sku: string;
-  kiotCode: string | null;
-  collectPrice: number | null;
-}
-
-export interface ReportPaymentInput {
-  shopeeOrderId: string;
-  sku: string;
-  amount: number | null;
 }
 
 export type PaymentMatch = "matched" | "not_matched";
@@ -78,34 +70,45 @@ export function countOrders(rows: readonly Pick<ReportRow, "shopeeOrderId">[]): 
 // Confirmed business rule: >2% difference in EITHER direction is a mismatch.
 const PAYMENT_MATCH_TOLERANCE = 0.02;
 
-function normalizeCategoryName(value: string) {
-  return value.trim().toLowerCase();
-}
-
-// (shopeeOrderId, sku) — not shopeeOrderId alone. A multi-line order has a
-// separate payment amount per product line (same sku as the joined
-// Product), so the lookup must be per line, not per order — see
-// applyPaymentPayload's comment in lib/sync/apply.ts for the full story.
-function paymentKey(shopeeOrderId: string, sku: string) {
-  return `${shopeeOrderId}::${sku}`;
+export interface ReportContext {
+  // Price changes per SKU; a SKU without any is priced at its current collectPrice.
+  priceHistory?: Map<string, PricePoint[]>;
+  // Every line of the orders shown, including those a filter left out.
+  allLines?: LineInput[];
 }
 
 export function buildReportRows(
   orders: ReportOrderInput[],
   products: ReportProductInput[],
   payments: ReportPaymentInput[],
-  cancellationByOrderId: Map<string, CancellationSummary> = new Map()
+  cancellationByOrderId: Map<string, CancellationSummary> = new Map(),
+  { priceHistory = new Map(), allLines = orders }: ReportContext = {}
 ): ReportRow[] {
-  const productByCategory = new Map(
-    products.filter((product) => product.categoryName).map((product) => [normalizeCategoryName(product.categoryName!), product])
-  );
-  const paymentByKey = new Map(payments.map((payment) => [paymentKey(payment.shopeeOrderId, payment.sku), payment.amount]));
+  const match = productMatcher(products);
+  const { amountByLine } = assignPayments(allLines, products, payments);
+  const productsByCode = new Map<string, ReportProductInput[]>();
+  for (const product of products) {
+    if (product.kiotCode) productsByCode.set(product.kiotCode, [...(productsByCode.get(product.kiotCode) ?? []), product]);
+  }
+
+  const priceOf = (product: ReportProductInput, date: string | null) => {
+    const history = priceHistory.get(product.sku);
+    return history?.length ? priceOn(history, date) : product.collectPrice;
+  };
+  // A SKU's own price; without one, the price of its Kiot code if that code has only one.
+  const unitPrice = (product: ReportProductInput, kiotCode: string | null, date: string | null) => {
+    const own = priceOf(product, date);
+    if (own !== null || !kiotCode) return own;
+    const prices = new Set((productsByCode.get(kiotCode) ?? []).map((other) => priceOf(other, date)).filter((price) => price !== null));
+    return prices.size === 1 ? [...prices][0] : null;
+  };
 
   return orders.map((order) => {
-    const product = order.categoryName ? productByCategory.get(normalizeCategoryName(order.categoryName)) : undefined;
+    const { product, kiotCode } = match(order);
     const quantity = order.lineQuantity ?? 1;
-    const amountDue = product?.collectPrice != null ? product.collectPrice * quantity : null;
-    const syncedAmountPaid = product ? (paymentByKey.get(paymentKey(order.shopeeOrderId, product.sku)) ?? null) : null;
+    const price = product ? unitPrice(product, kiotCode, order.orderDate ? vnDateText(order.orderDate) : null) : null;
+    const amountDue = price !== null ? price * quantity : null;
+    const syncedAmountPaid = amountByLine.get(lineKey(order)) ?? null;
     const amountPaid = order.paidAmountOverride ?? syncedAmountPaid;
 
     let diffPercent: number | null = null;
@@ -128,7 +131,7 @@ export function buildReportRows(
       categoryName: order.categoryName,
       quantity: order.lineQuantity,
       sku: product?.sku ?? null,
-      kiotCode: product?.kiotCode ?? null,
+      kiotCode,
       amountDue,
       amountPaid,
       diffPercent,

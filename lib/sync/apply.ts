@@ -5,6 +5,11 @@ import { computeSyncDiff } from "@/lib/sync/diff";
 import { collapseRowsByOrder, returnTrackingCodesOf } from "@/lib/sync/collapseRows";
 import { getByHeader, getString, getDate, getInt } from "@/lib/sync/headerLookup";
 import type { IncomingRow, SyncTab } from "@/lib/sync/types";
+import { BASE_DATE, recordPrice, sheetDateText } from "@/lib/pricing/priceHistory";
+import { loadPriceHistory, savePriceHistory } from "@/lib/pricing/priceHistoryStore";
+import { recordSyncReceipt } from "@/lib/sync/receipts";
+import { productMatcher } from "@/lib/report/matching";
+import { vnDateText } from "@/lib/format/vnTime";
 
 interface RowError {
   identifier: string;
@@ -474,8 +479,18 @@ export async function applySkuPricingPayload(rows: IncomingRow[]): Promise<SkuPr
   let skipped = 0;
   const rowErrors: RowError[] = [];
 
+  const skuOf = (row: IncomingRow) => String(getByHeader(row.data, "MÃ PHÂN LOẠI (SKU)") ?? "");
+  // A SKU listed twice ends up holding the last row's values, so only that row counts as a price.
+  const lastRowOfSku = new Map(rows.map((row) => [skuOf(row), row]));
+  const historyBySku = await loadPriceHistory();
+  // The prices as they were before this delivery wrote anything.
+  const priceBefore = new Map(
+    (await prisma.product.findMany({ select: { sku: true, collectPrice: true } })).map((p) => [p.sku, p.collectPrice])
+  );
+  const today = vnDateText(new Date());
+
   for (const row of rows) {
-    const sku = String(getByHeader(row.data, "MÃ PHÂN LOẠI (SKU)") ?? "");
+    const sku = skuOf(row);
     if (!sku) {
       skipped += 1;
       continue;
@@ -490,6 +505,17 @@ export async function applySkuPricingPayload(rows: IncomingRow[]): Promise<SkuPr
 
       const kiotCode = getString(row.data, "MÃ KIOT");
       const collectPrice = getInt(row.data, "GIÁ CẦN THU VỀ");
+
+      // Before the product is overwritten: a SKU without history starts from the price it had.
+      if (collectPrice !== null && lastRowOfSku.get(sku) === row) {
+        const stored = historyBySku.get(sku) ?? [];
+        const before = priceBefore.get(sku) ?? null;
+        const known =
+          stored.length === 0 && before !== null ? [{ effectiveFrom: BASE_DATE, collectPrice: before, sheetDate: "" }] : stored;
+        const sheetDate = sheetDateText(getByHeader(row.data, "THỜI GIAN ÁP DỤNG"));
+        await savePriceHistory(sku, stored, recordPrice(known, { price: collectPrice, sheetDate, today }));
+      }
+
       // The whole sheet arrives with every sync: a SKU already stored like this is neither
       // written nor logged.
       if (existing.kiotCode === kiotCode && existing.collectPrice === collectPrice) {
@@ -512,6 +538,9 @@ export async function applySkuPricingPayload(rows: IncomingRow[]): Promise<SkuPr
     }
   }
 
+  // Only a delivery the app could use counts: a renamed tab sends an empty list.
+  if (updated > 0) await recordSyncReceipt("sku_pricing", updated);
+
   return { updated, unchanged, skipped, rowErrors };
 }
 
@@ -522,6 +551,18 @@ export interface PaymentResult {
   unchanged: number;
   skipped: number;
   rowErrors: RowError[];
+}
+
+// The report gives a line the money of its Kiot code when no line carries the paid SKU's
+// variation name (lib/report/matching.ts); the payment date goes to that same line.
+async function stampByKiotCode(shopeeOrderId: string, kiotCode: string, paidAt: Date) {
+  const [lines, products] = await Promise.all([
+    prisma.order.findMany({ where: { shopeeOrderId, isActive: true } }),
+    prisma.product.findMany({ where: { isActive: true } }),
+  ]);
+  const match = productMatcher(products);
+  const same = lines.filter((line) => match(line).kiotCode === kiotCode);
+  if (same.length === 1) await prisma.order.update({ where: { id: same[0].id }, data: { paidAt } });
 }
 
 // Comes from a third, separate Drive file — a weekly Shopee settlement
@@ -586,10 +627,11 @@ export async function applyPaymentPayload(rows: IncomingRow[]): Promise<PaymentR
       if (paidAt !== null) {
         const product = await prisma.product.findUnique({ where: { sku } });
         if (product?.categoryName) {
-          await prisma.order.updateMany({
+          const stamped = await prisma.order.updateMany({
             where: { shopeeOrderId, categoryName: product.categoryName },
             data: { paidAt },
           });
+          if (stamped.count === 0 && product.kiotCode) await stampByKiotCode(shopeeOrderId, product.kiotCode, paidAt);
         }
       }
     } catch (error) {

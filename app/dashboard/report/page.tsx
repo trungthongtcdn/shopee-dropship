@@ -1,6 +1,7 @@
 import { ReportTableRow, type ReportRowDisplay } from "./ReportTableRow";
 import type { RowEditorProps } from "./RowEditor";
 import { ColumnVisibilityMenu } from "./ColumnVisibilityMenu";
+import { ReportWarnings } from "./ReportWarnings";
 import { FilterDropdown } from "../FilterDropdown";
 import { DateRangeDropdown } from "../DateRangeDropdown";
 import { Pagination } from "../Pagination";
@@ -131,6 +132,8 @@ export default async function ReportPage({
   return (
     <main className="page">
       <h1>Report (LUÂN CẦN)</h1>
+
+      <ReportWarnings />
 
       <QuickFilterBar filters={filters} pageSize={pageSize} />
       <ActiveFilterChips filters={filters} pageSize={pageSize} orderStatusOptions={orderStatusOptions} />

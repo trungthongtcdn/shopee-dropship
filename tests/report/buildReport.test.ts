@@ -112,6 +112,23 @@ describe("buildReportRows", () => {
     expect(lineB.paymentMatch).toBe("matched");
   });
 
+  // Two listings can share a variation name ("5 Bánh Xe" / "5 BÁNH XE"); only the product name
+  // tells them apart, and the payment is filed under the SKU of the listing that was sold.
+  it("picks the product by its name when two listings share a variation name", () => {
+    const products = [
+      { productName: "Chân ghế", categoryName: "5 Bánh Xe", sku: "SKU-A", kiotCode: null, collectPrice: 1000 },
+      { productName: "Combo 5 bánh", categoryName: "5 BÁNH XE", sku: "SKU-B", kiotCode: null, collectPrice: 1000 },
+    ];
+    const payments = [{ shopeeOrderId: "SP001", sku: "SKU-A", amount: 1000 }];
+    const line = order({ productName: "Chân ghế", categoryName: "5 Bánh Xe" });
+
+    for (const listed of [products, [...products].reverse()]) {
+      const [row] = buildReportRows([line], listed, payments);
+      expect(row.sku).toBe("SKU-A");
+      expect(row.amountPaid).toBe(1000);
+    }
+  });
+
   it("leaves paymentMatch null when no payment has been uploaded yet", () => {
     const rows = buildReportRows(
       [order()],
