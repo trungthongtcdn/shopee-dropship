@@ -424,7 +424,10 @@ function applyCancellationTabPayload(tab: SyncTab, type: CancellationType, rows:
     mapCancellationRow(type),
     // One stored row per (order, type): rows of the same order are merged first.
     collapseRowsByOrder(rows),
-    { type }
+    { type },
+    // (order, type) is unique, soft-deleted rows included: an order that leaves the sheet and
+    // comes back is switched on again rather than inserted a second time.
+    { revive: true }
   );
 }
 

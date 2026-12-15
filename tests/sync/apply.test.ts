@@ -367,6 +367,22 @@ describe("applyCancelledPayload / applyDeliveryFailedPayload", () => {
     expect(types).toEqual(["cancelled", "delivery_failed"]);
   });
 
+  // The pair (order, type) is unique, soft-deleted rows included: an order that leaves the sheet and
+  // comes back used to fail on every sync ("Unique constraint failed") and never showed again.
+  it("switches a cancellation row on again when it comes back to its tab after being soft-deleted", async () => {
+    await applyCancelledPayload([cancellationRow(2, "hash-1", "SP001", "cancelled by buyer")]);
+    await applyCancelledPayload([]);
+
+    const result = await applyCancelledPayload([cancellationRow(5, "hash-2", "SP001", "cancelled by buyer, again")]);
+
+    expect(result.rowErrors).toEqual([]);
+    expect(result.inserted).toBe(0);
+    expect(result.updated).toBe(1);
+    const rows = await prisma.cancellation.findMany({ where: { shopeeOrderId: "SP001", type: "cancelled" } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ isActive: true, deletedAt: null, buyerNote: "cancelled by buyer, again", sheetRowIndex: 5 });
+  });
+
   it("soft-deletes a cancellation row that disappears from its tab", async () => {
     await applyCancelledPayload([cancellationRow(2, "hash-1", "SP001", "cancelled by buyer")]);
     const result = await applyCancelledPayload([]);

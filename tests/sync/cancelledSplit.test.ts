@@ -106,6 +106,19 @@ describe("applySplitCancelledPayload", () => {
     expect((await active("SP-MIX")).map((r) => r.type)).toEqual(["delivery_failed"]);
   });
 
+  it("switches a soft-deleted row on again when the order is listed once more", async () => {
+    await applySplitCancelledPayload([cancelRow(3, "SP-FAIL", FAILED), cancelRow(4, "SP-BUYER", BUYER)]);
+    await applySplitCancelledPayload([]);
+
+    const result = await applySplitCancelledPayload([cancelRow(3, "SP-FAIL", FAILED, "v2"), cancelRow(4, "SP-BUYER", BUYER, "v2")]);
+
+    expect(result.rowErrors).toEqual([]);
+    expect(result.inserted).toBe(0);
+    expect(result.updated).toBe(2);
+    expect((await active("SP-FAIL")).map((r) => r.type)).toEqual(["delivery_failed"]);
+    expect((await active("SP-BUYER")).map((r) => r.type)).toEqual(["cancelled"]);
+  });
+
   it("updates a stored row in place when its sheet row changes", async () => {
     await applySplitCancelledPayload([cancelRow(3, "SP-FAIL", FAILED, "v1")]);
     const result = await applySplitCancelledPayload([cancelRow(3, "SP-FAIL", FAILED, "v2")]);
