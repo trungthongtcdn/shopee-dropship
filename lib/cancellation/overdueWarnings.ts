@@ -6,8 +6,9 @@ import { cancelledHasTrackingWhere, cancelledNeedsTrackingCode, deliveryFailedOr
 // The thresholds requested by Luân: a "Trả hàng hoàn tiền" (THHT) row is
 // overdue 5 days after the buyer's complaint; a "Giao thất bại" (4.2) row and
 // a "Đã huỷ" row are overdue 1 day after Shopee marks the cancellation done —
-// in all cases only while the order still has no "Trạng thái nhận huỷ" AND no
-// "TT khiếu nại huỷ" filled in (i.e. nobody has started handling it yet).
+// in all cases only while the order still has no "Trạng thái nhận huỷ" filled in.
+// A "TT khiếu nại huỷ" note does NOT silence the warning: an order someone is "still
+// chasing" (e.g. "đang kn") is exactly the kind that goes overdue.
 type OverdueType = "returned_refunded" | "delivery_failed" | "cancelled";
 
 const OVERDUE_TYPES: OverdueType[] = ["returned_refunded", "delivery_failed", "cancelled"];
@@ -68,16 +69,14 @@ export async function loadOverdueWarnings(shopSlug: string = currentShopSlug()):
   const orderIds = [...new Set(rows.map((r) => r.shopeeOrderId))];
   const orders = await prisma.order.findMany({
     where: { shopeeOrderId: { in: orderIds }, isActive: true },
-    select: { shopeeOrderId: true, cancelReceiptStatus: true, cancelComplaintNote: true },
+    select: { shopeeOrderId: true, cancelReceiptStatus: true },
   });
   // Order is keyed by (shopeeOrderId, categoryName) — a multi-product order
   // has one row per product line. Unresolved means AT LEAST ONE line still
-  // has both fields empty (err toward still warning rather than going quiet
+  // has no receipt status (err toward still warning rather than going quiet
   // just because one line of several got filled in).
   const unresolvedOrderIds = new Set(
-    orders
-      .filter((o) => o.cancelReceiptStatus === null && (o.cancelComplaintNote ?? "").trim() === "")
-      .map((o) => o.shopeeOrderId)
+    orders.filter((o) => o.cancelReceiptStatus === null).map((o) => o.shopeeOrderId)
   );
 
   const now = Date.now();

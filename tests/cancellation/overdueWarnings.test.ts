@@ -75,11 +75,13 @@ describe("loadOverdueWarnings", () => {
     expect(await loadOverdueWarnings()).toHaveLength(0);
   });
 
-  it("stops flagging once cancelComplaintNote is filled in", async () => {
-    await seedOrder("SPOV006", { cancelComplaintNote: "Đang xử lý" });
+  it("keeps flagging an overdue row whose cancelComplaintNote is filled in but receipt status is still empty", async () => {
+    await seedOrder("SPOV006", { cancelComplaintNote: "đang kn" });
     await seedCancellation("SPOV006", "returned_refunded", { complaintAt: hoursAgo(5 * 24 + 1) });
 
-    expect(await loadOverdueWarnings()).toHaveLength(0);
+    const warnings = await loadOverdueWarnings();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ shopeeOrderId: "SPOV006", type: "returned_refunded" });
   });
 
   it("ignores rows with no trigger timestamp at all", async () => {

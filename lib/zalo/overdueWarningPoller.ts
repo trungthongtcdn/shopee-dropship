@@ -29,7 +29,7 @@ export async function runOverdueWarningPollCycle(): Promise<OverdueWarningPollCy
   if (toWarn.length === 0) return { newlyWarned: 0 };
 
   const lines = toWarn.map((w) => `- ${w.shopeeOrderId} (${TYPE_LABELS[w.type]}, ${w.daysOverdue} ngày)`);
-  const message = `⚠️ ${toWarn.length} đơn vượt ngưỡng cảnh báo (chưa cập nhật trạng thái nhận huỷ/khiếu nại):\n${lines.join("\n")}`;
+  const message = `⚠️ ${toWarn.length} đơn vượt ngưỡng cảnh báo (chưa cập nhật trạng thái nhận huỷ):\n${lines.join("\n")}`;
 
   await sendGroupMessage(config.threadId, message);
 
