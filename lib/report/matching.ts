@@ -34,6 +34,16 @@ function listingKey(productName: string, categoryName: string) {
   return `${normalizeName(productName)}::${normalizeName(categoryName)}`;
 }
 
+// Variation names the order list writes differently from the product list: normalized name in the
+// order list -> normalized name in the product list. Shopee shows these Furni orders' D100
+// piston as "1 Piston D100.." while the product list calls the variation "D100".
+const CATEGORY_ALIASES = new Map([["1 piston d100..", "d100"]]);
+
+function canonicalCategory(categoryName: string) {
+  const name = normalizeName(categoryName);
+  return CATEGORY_ALIASES.get(name) ?? name;
+}
+
 export function productMatcher(products: ReportProductInput[]): (line: LineInput) => LineProduct {
   const named = products.filter((product) => product.categoryName);
   const byCategory = new Map(named.map((product) => [normalizeName(product.categoryName!), product]));
@@ -52,9 +62,9 @@ export function productMatcher(products: ReportProductInput[]): (line: LineInput
 
   return (line) => {
     if (!line.categoryName) return { product: undefined, kiotCode: null };
-    const product =
-      byListing.get(listingKey(line.productName ?? "", line.categoryName)) ?? byCategory.get(normalizeName(line.categoryName));
-    const codes = codesByCategory.get(normalizeName(line.categoryName));
+    const category = canonicalCategory(line.categoryName);
+    const product = byListing.get(listingKey(line.productName ?? "", category)) ?? byCategory.get(category);
+    const codes = codesByCategory.get(category);
     return { product, kiotCode: product?.kiotCode ?? (codes?.size === 1 ? [...codes][0] : null) };
   };
 }
