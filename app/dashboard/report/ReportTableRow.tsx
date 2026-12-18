@@ -32,14 +32,19 @@ export interface ReportRowDisplay {
 // originally wanted the whole row clickable, but that makes shopeeOrderId/
 // trackingCode unselectable (any click anywhere on the row opens the
 // popup instead of placing a text cursor) — a dedicated button avoids that.
+//
+// A "Chưa đồng bộ" row stands for a line the order list lacks (ReportRow.notSynced): there is no
+// order row behind it to check off or edit, so it shows without those controls.
 export function ReportTableRow({
   luanCheck,
   display,
   editable,
+  notSynced = false,
 }: {
   luanCheck: boolean;
   display: ReportRowDisplay;
   editable: RowEditorProps;
+  notSynced?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   // A <tr> can only have <td>/<th> children — the modal's <div> overlay
@@ -52,9 +57,7 @@ export function ReportTableRow({
   return (
     <>
       <tr>
-        <td>
-          <LuanCheckToggle orderId={editable.orderId} luanCheck={luanCheck} />
-        </td>
+        <td>{notSynced ? null : <LuanCheckToggle orderId={editable.orderId} luanCheck={luanCheck} />}</td>
         <td className="col-order">
           <div className="cell-stack">
             <strong>{display.shopeeOrderId}</strong>
@@ -113,12 +116,14 @@ export function ReportTableRow({
           </div>
         </td>
         <td>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>
-            Sửa
-          </button>
+          {notSynced ? null : (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>
+              Sửa
+            </button>
+          )}
         </td>
       </tr>
-      {mounted
+      {mounted && !notSynced
         ? createPortal(
             <RowEditorModal
               {...editable}

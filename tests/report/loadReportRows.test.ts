@@ -135,3 +135,70 @@ describe("loadReportRows", () => {
     await prisma.$disconnect();
   });
 });
+
+describe("loadReportRows with a line the order list is missing", () => {
+  async function clear() {
+    await prisma.paymentRecord.deleteMany();
+    await prisma.order.deleteMany();
+    await prisma.product.deleteMany();
+  }
+
+  // SP001: Shopee shipped 3 items, the order list has one line (D100 x1); D120 was paid for the rest.
+  async function seedShortOrder() {
+    for (const [sku, categoryName, collectPrice] of [["A", "D100", 100], ["B", "D120", 50]] as const) {
+      await prisma.product.create({
+        data: { sku, productName: "Piston", categoryName, collectPrice, importPrice: 1, rawRowHash: "seed", sheetRowIndex: 2 },
+      });
+    }
+    await prisma.order.create({
+      data: {
+        shopeeOrderId: "SP001",
+        categoryName: "D100",
+        productName: "Piston",
+        lineQuantity: 1,
+        orderQuantity: 3,
+        status: "Hoàn thành",
+        trackingCode: "SPXVN001",
+        rawRowHash: "seed",
+        sheetRowIndex: 1,
+      },
+    });
+    for (const [sku, amount] of [["A", 100], ["B", 100]] as const) {
+      await prisma.paymentRecord.create({ data: { shopeeOrderId: "SP001", sku, amount, rawRowHash: "seed" } });
+    }
+  }
+
+  beforeEach(clear);
+  afterAll(async () => {
+    await clear();
+    await prisma.$disconnect();
+  });
+
+  it("adds a 'Chưa đồng bộ' row for the money received under a SKU the order has no line for", async () => {
+    await seedShortOrder();
+
+    const rows = await loadReportRows(parseReportFilters({}));
+
+    expect(rows.map((r) => [r.shopeeOrderId, r.status, r.sku, r.quantity, r.amountPaid, r.notSynced])).toEqual([
+      ["SP001", "Hoàn thành", "A", 1, 100, false],
+      ["SP001", "Chưa đồng bộ", "B", 2, 100, true],
+    ]);
+  });
+
+  it("keeps it under a payment or status filter it satisfies, and drops it under one it does not", async () => {
+    await seedShortOrder();
+
+    expect((await loadReportRows(parseReportFilters({ paymentMatch: ["matched"] }))).map((r) => r.notSynced)).toEqual([false, true]);
+    expect((await loadReportRows(parseReportFilters({ status: ["Chưa đồng bộ"] }))).map((r) => r.notSynced)).toEqual([true]);
+    expect(await loadReportRows(parseReportFilters({ paymentMatch: ["not_matched"] }))).toEqual([]);
+  });
+
+  it("is left out under a filter on details it does not have (received-back status, dates, send status)", async () => {
+    await seedShortOrder();
+
+    for (const raw of [{ cancelReceiptStatus: ["none"] }, { sendStatus: ["none"] }, { paidFrom: "2026-01-01" }, { luanCheck: "true" }]) {
+      const rows = await loadReportRows(parseReportFilters(raw));
+      expect(rows.map((r) => r.notSynced), JSON.stringify(raw)).toEqual(rows.length ? [false] : []);
+    }
+  });
+});

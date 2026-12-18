@@ -1,6 +1,14 @@
 import { deriveDeliveryResult, type DeliveryResult } from "./deliveryResult";
 import type { CancellationSummary } from "./cancellationLookup";
-import { assignPayments, lineKey, productMatcher, type LineInput, type ReportPaymentInput, type ReportProductInput } from "./matching";
+import {
+  assignPayments,
+  findMissingLinePayments,
+  lineKey,
+  productMatcher,
+  type LineInput,
+  type ReportPaymentInput,
+  type ReportProductInput,
+} from "./matching";
 import { priceOn, type PricePoint } from "@/lib/pricing/priceHistory";
 import { vnDateText } from "@/lib/format/vnTime";
 
@@ -15,6 +23,8 @@ export interface ReportOrderInput {
   productName: string | null;
   categoryName: string | null;
   lineQuantity: number | null;
+  // Items Shopee shipped in the whole order; lets the report notice a line the order list lacks.
+  orderQuantity?: number | null;
   sentAt: Date | null;
   sendStatus: string | null;
   paidAt: Date | null;
@@ -29,8 +39,14 @@ export interface ReportOrderInput {
 
 export type PaymentMatch = "matched" | "not_matched";
 
+// Status of a row the order list does not have (see ReportRow.notSynced).
+export const NOT_SYNCED_STATUS = "Chưa đồng bộ";
+
 export interface ReportRow {
+  // A row made up for a line the order list lacks has no order behind it: its id is negative and
+  // unique among the rows built together, and nothing about it can be edited.
   orderId: number;
+  notSynced: boolean;
   shopeeOrderId: string;
   orderDate: Date | null;
   status: string;
@@ -78,6 +94,9 @@ export interface ReportContext {
   // Vietnamese day (yyyy-mm-dd): an order placed before it counts as paid in full, whatever the
   // money received, as long as some money was received (see lib/report/paidInFull.ts).
   paidInFullBefore?: string | null;
+  // Add a "Chưa đồng bộ" row for each line the order list is missing, known from money received
+  // under a SKU none of the order's lines has (default true).
+  includeNotSynced?: boolean;
 }
 
 export function buildReportRows(
@@ -85,7 +104,7 @@ export function buildReportRows(
   products: ReportProductInput[],
   payments: ReportPaymentInput[],
   cancellationByOrderId: Map<string, CancellationSummary> = new Map(),
-  { priceHistory = new Map(), allLines = orders, paidInFullBefore = null }: ReportContext = {}
+  { priceHistory = new Map(), allLines = orders, paidInFullBefore = null, includeNotSynced = true }: ReportContext = {}
 ): ReportRow[] {
   const match = productMatcher(products);
   const { amountByLine } = assignPayments(allLines, products, payments);
@@ -106,14 +125,16 @@ export function buildReportRows(
     return prices.size === 1 ? [...prices][0] : null;
   };
 
-  return orders.map((order) => {
-    const { product, kiotCode } = match(order);
-    const quantity = order.lineQuantity ?? 1;
-    const orderDay = order.orderDate ? vnDateText(order.orderDate) : null;
+  // What a line is worth, and whether the money received matches it.
+  const settle = (
+    product: ReportProductInput | undefined,
+    kiotCode: string | null,
+    quantity: number | null,
+    orderDay: string | null,
+    amountPaid: number | null
+  ) => {
     const price = product ? unitPrice(product, kiotCode, orderDay) : null;
-    const amountDue = price !== null ? price * quantity : null;
-    const syncedAmountPaid = amountByLine.get(lineKey(order)) ?? null;
-    const amountPaid = order.paidAmountOverride ?? syncedAmountPaid;
+    const amountDue = price !== null && quantity !== null ? price * quantity : null;
 
     let diffPercent: number | null = null;
     let paymentMatch: PaymentMatch | null = null;
@@ -124,15 +145,36 @@ export function buildReportRows(
     if (paidInFullBefore && orderDay !== null && orderDay < paidInFullBefore && amountPaid !== null && amountPaid > 0) {
       paymentMatch = "matched";
     }
+    return { amountDue, diffPercent, paymentMatch };
+  };
+
+  const missingByOrder = new Map<string, ReturnType<typeof findMissingLinePayments>>();
+  if (includeNotSynced) {
+    for (const missing of findMissingLinePayments(allLines, products, payments)) {
+      missingByOrder.set(missing.shopeeOrderId, [...(missingByOrder.get(missing.shopeeOrderId) ?? []), missing]);
+    }
+  }
+  const lastLineOf = new Map(orders.map((order, index) => [order.shopeeOrderId, index]));
+  let notSyncedCount = 0;
+
+  return orders.flatMap((order, index) => {
+    const { product, kiotCode } = match(order);
+    const quantity = order.lineQuantity ?? 1;
+    const orderDay = order.orderDate ? vnDateText(order.orderDate) : null;
+    const syncedAmountPaid = amountByLine.get(lineKey(order)) ?? null;
+    const amountPaid = order.paidAmountOverride ?? syncedAmountPaid;
+    const { amountDue, diffPercent, paymentMatch } = settle(product, kiotCode, quantity, orderDay, amountPaid);
 
     const cancellation = cancellationByOrderId.get(order.shopeeOrderId);
+    const deliveryResult = deriveDeliveryResult(cancellation?.types ?? []);
 
-    return {
+    const row: ReportRow = {
       orderId: order.id,
+      notSynced: false,
       shopeeOrderId: order.shopeeOrderId,
       orderDate: order.orderDate,
       status: order.status,
-      deliveryResult: deriveDeliveryResult(cancellation?.types ?? []),
+      deliveryResult,
       trackingCode: order.trackingCode,
       productName: order.productName,
       categoryName: order.categoryName,
@@ -155,5 +197,39 @@ export function buildReportRows(
       luanCheck: order.luanCheck,
       paidAmountOverride: order.paidAmountOverride,
     };
+    if (lastLineOf.get(order.shopeeOrderId) !== index) return [row];
+
+    // The order's last line: the lines the order list lacks follow it.
+    const notSynced = (missingByOrder.get(order.shopeeOrderId) ?? []).map((missing): ReportRow => {
+      notSyncedCount += 1;
+      return {
+        orderId: -notSyncedCount,
+        notSynced: true,
+        shopeeOrderId: order.shopeeOrderId,
+        orderDate: order.orderDate,
+        status: NOT_SYNCED_STATUS,
+        deliveryResult,
+        trackingCode: order.trackingCode,
+        productName: missing.product?.productName ?? null,
+        categoryName: missing.product?.categoryName ?? null,
+        quantity: missing.quantity,
+        sku: missing.sku,
+        kiotCode: missing.product?.kiotCode ?? null,
+        ...settle(missing.product, missing.product?.kiotCode ?? null, missing.quantity, orderDay, missing.amount),
+        amountPaid: missing.amount,
+        cancelReceivedAt: null,
+        sentAt: order.sentAt,
+        sendStatus: order.sendStatus,
+        paidAt: null,
+        defectRate: null,
+        cancelReceiptStatus: null,
+        returnTrackingCode: cancellation?.returnTrackingCode ?? null,
+        cancelComplaintNote: null,
+        note: null,
+        luanCheck: false,
+        paidAmountOverride: null,
+      };
+    });
+    return [row, ...notSynced];
   });
 }

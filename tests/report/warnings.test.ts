@@ -39,4 +39,27 @@ describe("report warnings", () => {
 
     expect(await loadUnattachedPayments()).toEqual([{ shopeeOrderId: "SP001", sku: "OTHER", amount: 5 }]);
   });
+
+  it("does not list money that a missing line of the order list explains", async () => {
+    await prisma.product.create({
+      data: { sku: "A", productName: "P", categoryName: "D100", importPrice: 1, rawRowHash: "seed", sheetRowIndex: 2 },
+    });
+    await prisma.order.create({
+      data: {
+        shopeeOrderId: "SP001",
+        categoryName: "D100",
+        productName: "P",
+        lineQuantity: 1,
+        orderQuantity: 3,
+        status: "x",
+        rawRowHash: "seed",
+        sheetRowIndex: 1,
+      },
+    });
+    for (const sku of ["A", "OTHER"]) {
+      await prisma.paymentRecord.create({ data: { shopeeOrderId: "SP001", sku, amount: 5, rawRowHash: "seed" } });
+    }
+
+    expect(await loadUnattachedPayments()).toEqual([]);
+  });
 });

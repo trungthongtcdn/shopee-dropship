@@ -162,6 +162,18 @@ export function buildOrderWhere(
   return where;
 }
 
+// True when a filter asks about details only the order list's own lines have (send status, the
+// received-back status, luân check, the three date ranges). A row made up for a line the order list
+// lacks (see ReportRow.notSynced) has none of them, so it is left out under such a filter.
+export function filtersOnLineDetails(filters: ReportFilters): boolean {
+  return (
+    filters.sendStatus.length > 0 ||
+    filters.cancelReceiptStatus.length > 0 ||
+    filters.luanCheck ||
+    [filters.sentFrom, filters.sentTo, filters.cancelFrom, filters.cancelTo, filters.paidFrom, filters.paidTo].some(Boolean)
+  );
+}
+
 // Like paymentMatch, this can't be a plain DB `{ in: [...] }` because the
 // "Khác" bucket isn't a literal status value — it means "status longer than
 // STATUS_OPTION_MAX_LENGTH", which Prisma has no operator for. Filtered here

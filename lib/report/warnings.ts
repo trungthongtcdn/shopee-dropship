@@ -12,7 +12,10 @@ export async function loadPriceSyncStatus(now = new Date()): Promise<{ receivedA
 
 export async function loadUnattachedPayments(): Promise<ReportPaymentInput[]> {
   const [lines, products, payments] = await Promise.all([
-    prisma.order.findMany({ where: { isActive: true }, select: { shopeeOrderId: true, productName: true, categoryName: true } }),
+    prisma.order.findMany({
+      where: { isActive: true },
+      select: { shopeeOrderId: true, productName: true, categoryName: true, lineQuantity: true, orderQuantity: true },
+    }),
     prisma.product.findMany({
       where: { isActive: true },
       select: { productName: true, categoryName: true, sku: true, kiotCode: true, collectPrice: true },

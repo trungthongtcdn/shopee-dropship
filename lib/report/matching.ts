@@ -5,6 +5,10 @@ export interface LineInput {
   shopeeOrderId: string;
   productName: string | null;
   categoryName: string | null;
+  // This line's quantity, and the number of items Shopee shipped in the whole order (the same on
+  // every line of it). Only needed to tell when the order list is missing a line.
+  lineQuantity?: number | null;
+  orderQuantity?: number | null;
 }
 
 export interface ReportProductInput {
@@ -119,17 +123,69 @@ export function assignPayments(lines: LineInput[], products: ReportProductInput[
   return { amountByLine, unattached };
 }
 
+const paymentKeyOf = (payment: ReportPaymentInput) => paymentKey(payment.shopeeOrderId, payment.sku);
+
 // Money received for an order the app holds that none of its lines takes.
-export function findUnattachedPayments(
-  lines: LineInput[],
-  products: ReportProductInput[],
-  payments: ReportPaymentInput[]
-): ReportPaymentInput[] {
-  const recorded = new Set(payments.map((p) => paymentKey(p.shopeeOrderId, p.sku)));
+function unexplainedPayments(lines: LineInput[], products: ReportProductInput[], payments: ReportPaymentInput[]) {
+  const recorded = new Set(payments.map(paymentKeyOf));
   return assignPayments(lines, products, payments).unattached.filter((payment) => {
     if (payment.amount === 0) return false;
     // The settlement file also lists some lines a second time as "<product id>_<variation id>".
     const variation = payment.sku.split("_")[1];
     return !variation || !recorded.has(paymentKey(payment.shopeeOrderId, variation));
   });
+}
+
+// Items Shopee shipped that no line of the order list accounts for, per order. A line without a
+// quantity counts as one item, as in the report.
+function missingItemsByOrder(lines: LineInput[]) {
+  const shipped = new Map<string, number>();
+  const listed = new Map<string, number>();
+  for (const line of lines) {
+    if (line.orderQuantity != null) shipped.set(line.shopeeOrderId, Math.max(shipped.get(line.shopeeOrderId) ?? 0, line.orderQuantity));
+    listed.set(line.shopeeOrderId, (listed.get(line.shopeeOrderId) ?? 0) + (line.lineQuantity ?? 1));
+  }
+  const missing = new Map<string, number>();
+  for (const [shopeeOrderId, total] of shipped) {
+    const gap = total - (listed.get(shopeeOrderId) ?? 0);
+    if (gap > 0) missing.set(shopeeOrderId, gap);
+  }
+  return missing;
+}
+
+export interface MissingLinePayment extends ReportPaymentInput {
+  product: ReportProductInput | undefined;
+  // How many items the line has: all those the order list lacks if this is the only missing SKU
+  // of the order, otherwise unknown.
+  quantity: number | null;
+}
+
+// Money under a SKU none of the order's lines has, on an order whose lines add up to fewer items
+// than Shopee shipped: the order list is missing that line (a multi-SKU order written as one row).
+export function findMissingLinePayments(
+  lines: LineInput[],
+  products: ReportProductInput[],
+  payments: ReportPaymentInput[]
+): MissingLinePayment[] {
+  const missingItems = missingItemsByOrder(lines);
+  const candidates = unexplainedPayments(lines, products, payments).filter((payment) => missingItems.has(payment.shopeeOrderId));
+  const perOrder = new Map<string, number>();
+  for (const payment of candidates) perOrder.set(payment.shopeeOrderId, (perOrder.get(payment.shopeeOrderId) ?? 0) + 1);
+  const productBySku = new Map(products.map((product) => [product.sku, product]));
+
+  return candidates.map((payment) => ({
+    ...payment,
+    product: productBySku.get(payment.sku),
+    quantity: perOrder.get(payment.shopeeOrderId) === 1 ? missingItems.get(payment.shopeeOrderId)! : null,
+  }));
+}
+
+// Money received for an order the app holds that neither a line takes nor a missing line explains.
+export function findUnattachedPayments(
+  lines: LineInput[],
+  products: ReportProductInput[],
+  payments: ReportPaymentInput[]
+): ReportPaymentInput[] {
+  const missing = new Set(findMissingLinePayments(lines, products, payments).map(paymentKeyOf));
+  return unexplainedPayments(lines, products, payments).filter((payment) => !missing.has(paymentKeyOf(payment)));
 }

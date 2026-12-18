@@ -188,6 +188,7 @@ export default async function ReportPage({
                 luanCheck={row.luanCheck}
                 display={toReportRowDisplay(row)}
                 editable={toEditableProps(row)}
+                notSynced={row.notSynced}
               />
             ))}
           </tbody>

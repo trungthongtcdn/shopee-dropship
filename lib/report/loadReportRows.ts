@@ -7,6 +7,7 @@ import { currentShopSlug } from "@/lib/shops/context";
 import { returnCodeSearchClauses } from "@/lib/cancellation/returnTrackingCodes";
 import {
   buildOrderWhere,
+  filtersOnLineDetails,
   isNoiseCancelledOrder,
   matchesDeliveryResultFilter,
   matchesPaymentMatchFilter,
@@ -53,7 +54,7 @@ export async function loadReportRows(filters: ReportFilters): Promise<ReportRow[
     // A filter can leave out some lines of an order; which line a payment belongs to depends on all of them.
     prisma.order.findMany({
       where: { isActive: true, shopeeOrderId: { in: orderIds } },
-      select: { shopeeOrderId: true, productName: true, categoryName: true },
+      select: { shopeeOrderId: true, productName: true, categoryName: true, lineQuantity: true, orderQuantity: true },
     }),
   ]);
 
@@ -61,6 +62,7 @@ export async function loadReportRows(filters: ReportFilters): Promise<ReportRow[
     priceHistory,
     allLines,
     paidInFullBefore: paidInFullBefore(currentShopSlug()),
+    includeNotSynced: !filtersOnLineDetails(filters),
   }).filter(
     (row) =>
       !isNoiseCancelledOrder(row) &&

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseReportFilters,
   buildOrderWhere,
+  filtersOnLineDetails,
   isNoiseCancelledOrder,
   matchesDeliveryResultFilter,
   matchesPaymentMatchFilter,
@@ -254,5 +255,28 @@ describe("reportFiltersToSearchParams", () => {
   it("omits luanCheck when false", () => {
     const params = reportFiltersToSearchParams(parseReportFilters({}));
     expect(params.has("luanCheck")).toBe(false);
+  });
+});
+
+describe("filtersOnLineDetails", () => {
+  it("is false for the filters every line can answer: search, payment match, status, delivery result", () => {
+    expect(filtersOnLineDetails(parseReportFilters({}))).toBe(false);
+    expect(
+      filtersOnLineDetails(parseReportFilters({ q: "SP1", paymentMatch: "matched", status: "Hoàn thành", deliveryResult: "delivered" }))
+    ).toBe(false);
+  });
+
+  it.each([
+    { sendStatus: "sent" },
+    { cancelReceiptStatus: "none" },
+    { luanCheck: "true" },
+    { sentFrom: "2026-12-01" },
+    { sentTo: "2026-12-01" },
+    { cancelFrom: "2026-12-01" },
+    { cancelTo: "2026-12-01" },
+    { paidFrom: "2026-12-01" },
+    { paidTo: "2026-12-01" },
+  ])("is true when %o is set: only the order's real lines carry those details", (raw) => {
+    expect(filtersOnLineDetails(parseReportFilters(raw))).toBe(true);
   });
 });
